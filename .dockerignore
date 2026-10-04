@@ -1,0 +1,10 @@
+node_modules
+.next
+dist
+.git
+data
+tests/fixtures/generated
+tests/.tmp
+.env
+.env.*
+!.env.example

@@ -1,0 +1,167 @@
+# SwissHub Convert – production stack.
+#   app      Next.js UI + API (migrations + initial admin on start)
+#   worker   conversions; on an internal network WITHOUT internet access
+#   fetcher  link downloads (YouTube/Datei-Links); the only service with outbound internet
+#   db       PostgreSQL 17: jobs, durable queue (FOR UPDATE SKIP LOCKED), settings, history
+#   caddy    TLS reverse proxy for convert.swisshub.gg
+name: swisshub-convert
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+x-build: &build
+  context: .
+  dockerfile: docker/Dockerfile
+  args:
+    NODE_IMAGE: ${NODE_IMAGE:-node:24-trixie-slim}
+    BASE_IMAGE: ${BASE_IMAGE:-ubuntu:24.04}
+
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: swisshub_convert
+      POSTGRES_USER: swisshub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD fehlt}
+      POSTGRES_WORKER_PASSWORD: ${POSTGRES_WORKER_PASSWORD:?POSTGRES_WORKER_PASSWORD fehlt}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres-init.sh:/docker-entrypoint-initdb.d/10-worker-role.sh:ro
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U swisshub -d swisshub_convert"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    shm_size: 256mb
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  app:
+    <<: *hardening
+    build: { <<: *build, target: app }
+    image: swisshub-convert-app:latest
+    environment: &common-env
+      DATABASE_URL: postgres://swisshub:${POSTGRES_PASSWORD}@db:5432/swisshub_convert
+      APP_SECRET: ${APP_SECRET:?APP_SECRET fehlt}
+      PUBLIC_URL: ${PUBLIC_URL:-https://convert.swisshub.gg}
+      TRUSTED_PROXY_HOPS: "1"
+      SECURE_COOKIES: "true"
+      APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Zurich}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-2048}
+      MAX_VIDEO_SECONDS: ${MAX_VIDEO_SECONDS:-10800}
+      MAX_STORAGE_MB: ${MAX_STORAGE_MB:-102400}
+      MIN_FREE_DISK_MB: ${MIN_FREE_DISK_MB:-5120}
+      DAILY_VOLUME_PER_CLIENT_MB: ${DAILY_VOLUME_PER_CLIENT_MB:-10240}
+      DAILY_VOLUME_GLOBAL_MB: ${DAILY_VOLUME_GLOBAL_MB:-204800}
+      MAX_ACTIVE_JOBS_PER_CLIENT: ${MAX_ACTIVE_JOBS_PER_CLIENT:-20}
+      FILE_RETENTION_HOURS: ${FILE_RETENTION_HOURS:-24}
+      HISTORY_RETENTION_DAYS: ${HISTORY_RETENTION_DAYS:-90}
+      LINK_DOWNLOADS_ENABLED: ${LINK_DOWNLOADS_ENABLED:-true}
+    volumes:
+      - data:/data
+      - secrets:/secrets
+    tmpfs:
+      - /tmp:size=256m
+      - /app/.next/cache:size=128m,uid=10001,gid=10001
+    networks: [backend, frontend]
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    mem_limit: 1536m
+    cpus: 2
+    pids_limit: 256
+
+  worker:
+    <<: *hardening
+    build: { <<: *build, target: worker }
+    image: swisshub-convert-worker:latest
+    environment:
+      DATABASE_URL: postgres://shc_worker:${POSTGRES_WORKER_PASSWORD}@db:5432/swisshub_convert
+      APP_SECRET: ${APP_SECRET}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      JOB_TIMEOUT_SECONDS: ${JOB_TIMEOUT_SECONDS:-3600}
+      MAX_OUTPUT_MB: ${MAX_OUTPUT_MB:-8192}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Zurich}
+      FILE_RETENTION_HOURS: ${FILE_RETENTION_HOURS:-24}
+      HISTORY_RETENTION_DAYS: ${HISTORY_RETENTION_DAYS:-90}
+      MAX_VIDEO_SECONDS: ${MAX_VIDEO_SECONDS:-10800}
+    volumes:
+      - data:/data
+    tmpfs:
+      - /tmp:size=1g
+    networks: [backend] # internal network: no route to the internet
+    depends_on:
+      app: { condition: service_healthy }
+    stop_grace_period: 30s
+    mem_limit: ${WORKER_MEM_LIMIT:-6g}
+    cpus: ${WORKER_CPUS:-4}
+    pids_limit: 512
+    deploy:
+      replicas: ${WORKER_REPLICAS:-1}
+
+  fetcher:
+    <<: *hardening
+    build: { <<: *build, target: fetcher }
+    image: swisshub-convert-fetcher:latest
+    environment:
+      DATABASE_URL: postgres://shc_worker:${POSTGRES_WORKER_PASSWORD}@db:5432/swisshub_convert
+      APP_SECRET: ${APP_SECRET}
+      WORKER_CONCURRENCY: ${FETCHER_CONCURRENCY:-1}
+      JOB_TIMEOUT_SECONDS: ${JOB_TIMEOUT_SECONDS:-3600}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-2048}
+      LINK_MAX_MB: ${MAX_UPLOAD_MB:-2048}
+    volumes:
+      - data:/data
+    tmpfs:
+      - /tmp:size=512m
+    networks: [backend, egress]
+    depends_on:
+      app: { condition: service_healthy }
+    stop_grace_period: 30s
+    mem_limit: 1g
+    cpus: 1
+    pids_limit: 256
+
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2}
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-convert.swisshub.gg}
+      MAX_BODY: ${CADDY_MAX_BODY:-2100MB}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [frontend]
+    depends_on: [app]
+
+networks:
+  backend:
+    internal: true
+  frontend: {}
+  egress: {}
+
+volumes:
+  pgdata: {}
+  data: {}
+  secrets: {}
+  caddy_data: {}
+  caddy_config: {}

@@ -1,0 +1,14 @@
+node_modules/
+.next/
+dist/
+next-env.d.ts
+*.tsbuildinfo
+.env
+.env.local
+.env.dev
+/data/
+/tests/fixtures/generated/
+/tests/.tmp/
+coverage/
+test-results/
+playwright-report/

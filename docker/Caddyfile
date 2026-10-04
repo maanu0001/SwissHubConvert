@@ -1,0 +1,24 @@
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Streaming uploads up to the configured limit (Caddy does not buffer request bodies).
+	request_body {
+		max_size {$MAX_BODY}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Robots-Tag "noindex, nofollow, noarchive"
+		-Server
+	}
+
+	# Caddy replaces any client-supplied X-Forwarded-For with the real peer address,
+	# so the app can trust exactly one hop (TRUSTED_PROXY_HOPS=1).
+	reverse_proxy app:3000 {
+		flush_interval -1
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+}
