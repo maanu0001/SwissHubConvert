@@ -35,7 +35,8 @@ export async function detectFile(file: string, originalName: string): Promise<De
   let ft: Awaited<ReturnType<typeof fileTypeFromFile>>;
   try {
     ft = await fileTypeFromFile(file);
-  } catch {
+  } catch (e) {
+    console.warn("[detect] signature detection failed:", (e as Error).message);
     ft = undefined;
   }
 

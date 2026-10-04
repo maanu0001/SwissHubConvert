@@ -252,11 +252,11 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
         }}
         className={`relative rounded-2xl border-2 border-dashed transition-colors ${dragOver ? "border-accent-fg bg-accent-soft" : "border-line bg-surface hover:border-muted/50"}`}
       >
-        <input ref={inputRef} type="file" multiple={!single} accept={accept} className="sr-only" id={`file-${tool.slug}`} onChange={(e) => {
+        <input ref={inputRef} type="file" multiple={!single} accept={accept} className="peer sr-only" id={`file-${tool.slug}`} onChange={(e) => {
           if (e.target.files) addFiles(e.target.files);
           e.target.value = "";
         }} />
-        <label htmlFor={`file-${tool.slug}`} className="flex cursor-pointer flex-col items-center gap-3 px-6 py-10 text-center sm:py-12">
+        <label htmlFor={`file-${tool.slug}`} className="flex cursor-pointer flex-col items-center gap-3 rounded-2xl px-6 py-10 text-center peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--focus)] sm:py-12">
           <span className="flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft text-accent-fg">
             <FileUp className="h-6 w-6" aria-hidden />
           </span>

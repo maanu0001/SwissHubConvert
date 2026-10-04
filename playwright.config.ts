@@ -7,6 +7,7 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL: process.env.BASE_URL ?? "http://localhost:3000",
+    ignoreHTTPSErrors: process.env.INSECURE === "1",
     launchOptions: process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {},
   },
 });

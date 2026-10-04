@@ -32,7 +32,16 @@ const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
   reactStrictMode: true,
-  serverExternalPackages: ["sharp", "pg"],
+  // Loaded from node_modules at runtime (file-type imports strtok3 dynamically – must be traced).
+  serverExternalPackages: ["sharp", "pg", "file-type", "yauzl", "yazl"],
+  // The tracer misses conditional ("node") exports of file-type's dependency tree; include it whole.
+  outputFileTracingIncludes: {
+    "/api/**/*": [
+      "./node_modules/{file-type,strtok3,token-types,uint8array-extras,ieee754,debug,ms,yauzl,pend,yazl,buffer-crc32}/**/*",
+      "./node_modules/@tokenizer/**/*",
+      "./node_modules/@borewit/**/*",
+    ],
+  },
   async headers() {
     return [
       { source: "/:path*", headers: baseHeaders },

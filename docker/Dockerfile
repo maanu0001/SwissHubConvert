@@ -3,6 +3,7 @@
 # Runtime images use Ubuntu 24.04 LTS – the exact toolset the test suite runs against
 # (FFmpeg 6.1, LibreOffice 24.2, pandoc 3.1, OCRmyPDF 15, qpdf 11, libheif 1.17).
 # Node.js is copied from the official Node image.
+# Optional: build secret "extra_ca" (PEM) for build environments behind a TLS-intercepting proxy.
 ARG NODE_IMAGE=node:24-trixie-slim
 ARG BASE_IMAGE=ubuntu:24.04
 
@@ -12,7 +13,7 @@ FROM ${NODE_IMAGE} AS node
 FROM ${NODE_IMAGE} AS deps
 WORKDIR /src
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN --mount=type=secret,id=extra_ca,required=false sh -c 'if [ -s /run/secrets/extra_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/extra_ca; fi; npm ci --no-audit --no-fund'
 
 FROM deps AS build
 COPY . .
@@ -22,7 +23,7 @@ RUN npm run build
 FROM ${NODE_IMAGE} AS prod-deps
 WORKDIR /src
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+RUN --mount=type=secret,id=extra_ca,required=false sh -c 'if [ -s /run/secrets/extra_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/extra_ca; fi; npm ci --omit=dev --no-audit --no-fund && npm cache clean --force'
 
 # ---------------------------------------------------------------- app (Next.js UI + API)
 FROM ${BASE_IMAGE} AS app
@@ -76,9 +77,12 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 ENV DEBIAN_FRONTEND=noninteractive
 ENV NODE_ENV=production STORAGE_DIR=/data/storage TMP_DIR=/data/tmp WORKER_QUEUES=fetch \
     PATH=/opt/ytdlp/bin:$PATH YTDLP_BIN=/opt/ytdlp/bin/yt-dlp
-RUN apt-get update && apt-get install -y --no-install-recommends tini ca-certificates util-linux ffmpeg python3 python3-venv \
+RUN --mount=type=secret,id=extra_ca,required=false \
+    apt-get update && apt-get install -y --no-install-recommends tini ca-certificates util-linux ffmpeg python3 python3-venv \
  && python3 -m venv /opt/ytdlp \
+ && if [ -s /run/secrets/extra_ca ]; then cat /etc/ssl/certs/ca-certificates.crt /run/secrets/extra_ca > /tmp/ca.pem; export PIP_CERT=/tmp/ca.pem; fi \
  && /opt/ytdlp/bin/pip install --no-cache-dir -U "yt-dlp[default,deno]" \
+ && rm -f /tmp/ca.pem \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd -g 10001 shc && useradd -u 10001 -g shc -M -s /usr/sbin/nologin shc \
  && mkdir -p /data && chown shc:shc /data

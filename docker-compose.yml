@@ -18,6 +18,7 @@ x-hardening: &hardening
 x-build: &build
   context: .
   dockerfile: docker/Dockerfile
+  secrets: [extra_ca]
   args:
     NODE_IMAGE: ${NODE_IMAGE:-node:24-trixie-slim}
     BASE_IMAGE: ${BASE_IMAGE:-ubuntu:24.04}
@@ -158,6 +159,11 @@ networks:
     internal: true
   frontend: {}
   egress: {}
+
+secrets:
+  # Optional extra CA certificate for builds behind a TLS-intercepting proxy (empty by default).
+  extra_ca:
+    file: ${EXTRA_CA_FILE:-/dev/null}
 
 volumes:
   pgdata: {}

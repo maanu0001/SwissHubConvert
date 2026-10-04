@@ -179,7 +179,10 @@ export async function downloadYoutube(ctx: JobContext, url: string, target: "mp4
     });
   } catch (e) {
     if (e instanceof ExecError && (e.kind === "canceled" || e.kind === "timeout")) throw e;
-    throw ytError(e instanceof ExecError ? e.stderrTail : String(e));
+    const tail = e instanceof ExecError ? e.stderrTail : String(e);
+    const err = ytError(tail);
+    err.detail = tail.slice(-500); // worker log only
+    throw err;
   }
   if (!file) {
     const files = await fsp.readdir(dir);
