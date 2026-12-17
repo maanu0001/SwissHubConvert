@@ -470,6 +470,7 @@ export type JobTool =
   | "pdf_edit"
   | "pdf_ocr"
   | "pdf_thumbs"
+  | "audio_join"
   | "link_download";
 
 export const JOB_TOOL_REQUIRES: Record<JobTool, ExternalTool[]> = {
@@ -481,6 +482,7 @@ export const JOB_TOOL_REQUIRES: Record<JobTool, ExternalTool[]> = {
   pdf_edit: ["qpdf"],
   pdf_ocr: ["ocrmypdf", "tesseract", "qpdf"],
   pdf_thumbs: ["poppler", "qpdf"],
+  audio_join: ["ffmpeg"],
   link_download: [], // YouTube additionally needs yt-dlp (checked per source)
 };
 

@@ -80,6 +80,9 @@ docker compose build
 docker compose up -d        # Migrationen laufen beim Start des app-Containers
 ```
 
+Eine lokale `docker-compose.override.yml` (z. B. eigener Port hinter nginx) ist nicht versioniert und bleibt bei `git pull` erhalten.
+Alte Images danach optional aufräumen: `docker image prune -f`.
+
 Laufende Aufträge werden beim Stoppen eines Workers zurück in die Warteschlange gelegt.
 
 **yt-dlp** veraltet schnell (YouTube ändert häufig). Regelmässig neu bauen:

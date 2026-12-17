@@ -46,6 +46,13 @@ export const jobOptionsSchema = z
     alac: z.boolean().optional(),
     trimStart: seconds.optional(),
     trimEnd: seconds.optional(),
+    fadeIn: z.number().min(0).max(60).optional(),
+    fadeOut: z.number().min(0).max(60).optional(),
+    volume: z.number().min(-30).max(30).optional(), // gain in dB
+    normalize: z.boolean().optional(),
+    // audio join: one clip per input (same order), each optionally trimmed
+    clips: z.array(z.object({ start: seconds.optional(), end: seconds.optional() }).strict()).max(50).optional(),
+    crossfade: z.number().min(0).max(10).optional(),
     // video
     videoHeight: z.union([z.literal(2160), z.literal(1440), z.literal(1080), z.literal(720), z.literal(480), z.literal(360), z.literal(240)]).optional(),
     reencode: z.boolean().optional(),
@@ -71,7 +78,16 @@ export const jobOptionsSchema = z
     splitMode: z.enum(["each", "ranges"]).optional(),
     ranges: z.string().max(500).optional(),
     pageOps: z
-      .array(z.object({ page: z.number().int().min(1).max(10000), rotate: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional() }).strict())
+      .array(
+        z
+          .object({
+            page: z.number().int().min(1).max(10000),
+            rotate: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
+            // index of the input PDF (pdf_edit with several PDFs); default 0
+            file: z.number().int().min(0).max(19).optional(),
+          })
+          .strict(),
+      )
       .max(10000)
       .optional(),
     ocrOutput: z.enum(["pdf", "txt", "docx"]).optional(),
@@ -94,6 +110,9 @@ export function parseOptions(input: unknown): { ok: true; value: JobOptions } | 
   const v = r.data;
   if (v.trimStart !== undefined && v.trimEnd !== undefined && v.trimEnd <= v.trimStart) {
     return { ok: false, error: "Das Ende muss nach dem Start liegen." };
+  }
+  for (const c of v.clips ?? []) {
+    if (c.start !== undefined && c.end !== undefined && c.end <= c.start) return { ok: false, error: "Bei einem Clip muss das Ende nach dem Start liegen." };
   }
   if (v.pages !== undefined && v.pages.trim() && !parsePageRanges(v.pages, 100000)) return { ok: false, error: "Ungültige Seitenangabe. Beispiel: 1-3, 5, 8-" };
   if (v.ranges !== undefined && v.ranges.trim() && !parseRangeGroups(v.ranges, 100000)) return { ok: false, error: "Ungültige Bereiche. Beispiel: 1-3; 4-6; 7-" };

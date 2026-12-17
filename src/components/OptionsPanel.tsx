@@ -484,8 +484,8 @@ export function OptionsPanel({ ctx, options, set, password, setPassword }: { ctx
   if (!sections.length) return null;
   const openByDefault = !!tool.focus || isCompress || tool.tool === "pdf_ocr" || tool.tool === "pdf_split";
   return (
-    <details className="group rounded-xl border border-line bg-surface" open={openByDefault}>
-      <summary className="flex cursor-pointer list-none items-center justify-between rounded-xl px-4 py-3 text-sm font-medium hover:bg-surface-2">
+    <details className="card group" open={openByDefault}>
+      <summary className="flex cursor-pointer list-none items-center justify-between rounded-[0.875rem] px-4 py-3 text-sm font-semibold transition-colors hover:bg-surface-2">
         Erweiterte Einstellungen
         <span aria-hidden className="text-muted transition-transform group-open:rotate-180">
           ▾

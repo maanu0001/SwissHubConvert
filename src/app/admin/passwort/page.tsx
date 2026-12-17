@@ -12,7 +12,7 @@ export default async function PasswordPage() {
   return (
     <div className="mx-auto max-w-sm px-4 py-16">
       <h1 className="mb-6 text-xl font-semibold">Passwort ändern</h1>
-      <div className="rounded-2xl border border-line bg-surface p-6">
+      <div className="card-tech rounded-2xl p-6">
         <PasswordForm forced={u.must_change_password} />
       </div>
     </div>

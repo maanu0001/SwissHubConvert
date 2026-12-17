@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileUp, Trash2, X, FileArchive, Play, ShieldCheck } from "lucide-react";
+import { FileUp, Trash2, X, FileArchive, Play, ShieldCheck, SlidersHorizontal, Plus, Sparkles } from "lucide-react";
 import { conversionTargets, FORMATS, type FormatId, type ToolAvailability } from "@/lib/capabilities";
 import { parseOptions, type JobOptions } from "@/lib/options";
 import type { ToolDef } from "@/lib/tools";
@@ -11,6 +11,13 @@ import { JobView, statusLabel } from "./JobView";
 import { useJobs, type JobRef } from "./useJobs";
 import { SortableFiles } from "./SortableFiles";
 import { PdfPageEditor } from "./PdfPageEditor";
+import { FilePreview } from "./preview/FilePreview";
+import { AudioJoinEditor } from "./editors/AudioJoinEditor";
+import { ImageEditor } from "./editors/ImageEditor";
+import { AudioEditor } from "./editors/AudioEditor";
+import { VideoEditor } from "./editors/VideoEditor";
+import { fmtTime } from "./editors/RangeTimeline";
+import { previewKind } from "@/lib/preview";
 
 interface Item {
   key: string;
@@ -23,6 +30,8 @@ interface Item {
   target?: FormatId | "";
   job?: JobRef;
   error?: string;
+  /** Per-file edits from the editor (crop, trim, fades …), merged into the job options. */
+  edits?: JobOptions;
 }
 
 const MAX_PARALLEL_UPLOADS = 3;
@@ -47,7 +56,9 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
   const batchId = useRef<string>(typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Date.now()));
   const { states, track, resolve } = useJobs();
   const multi = tool.multi || tool.tool === "images_to_pdf" || tool.tool === "pdf_merge";
-  const single = tool.tool === "pdf_edit";
+  const pageEditor = tool.tool === "pdf_edit";
+  const audioEditor = tool.tool === "audio_join";
+  const [editing, setEditing] = useState<string | null>(null);
 
   useEffect(() => {
     fetchConfig().then(setConfig).catch(() => {});
@@ -115,13 +126,13 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
     if (!arr.length) return;
     const limit = (config?.maxUploadMb ?? 2048) * 1024 * 1024;
     const next: Item[] = [];
-    for (const f of single ? arr.slice(0, 1) : arr) {
+    for (const f of arr) {
       const key = `${f.name}-${f.size}-${Math.random().toString(36).slice(2, 8)}`;
       if (f.size === 0) next.push({ key, file: f, upload: { state: "error", loaded: 0, total: 0, error: "Die Datei ist leer." } });
       else if (f.size > limit) next.push({ key, file: f, upload: { state: "error", loaded: 0, total: f.size, error: `Zu gross (maximal ${config?.maxUploadMb} MB).` } });
       else next.push({ key, file: f, upload: { state: "queued", loaded: 0, total: f.size } });
     }
-    setItems((list) => (single ? next : [...list, ...next].slice(0, 200)));
+    setItems((list) => [...list, ...next].slice(0, 200));
   };
 
   // ---------------------------------------------------------------- actions
@@ -150,7 +161,9 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
     const target = tool.tool === "convert" ? it.target : tool.tool === "pdf_ocr" ? opts.ocrOutput ?? "pdf" : undefined;
     if (tool.tool === "convert" && !target) return;
     try {
-      const job = await createJob({ tool: tool.tool, inputs: [it.ref], target: target || undefined, options: opts, password: password || undefined, batchId: batchId.current });
+      const merged = parseOptions({ ...opts, ...(it.edits ?? {}) });
+      if (!merged.ok) throw new Error(merged.error);
+      const job = await createJob({ tool: tool.tool, inputs: [it.ref], target: target || undefined, options: merged.value, password: password || undefined, batchId: batchId.current });
       track(job);
       update(it.key, { job, error: undefined });
     } catch (e) {
@@ -233,6 +246,22 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
   const retention = config?.fileRetentionHours ?? 24;
   const accept = acceptFor(tool);
 
+  const editItem = editing ? items.find((i) => i.key === editing) : null;
+  const canEdit = (it: Item) => {
+    if (tool.tool !== "convert" || !it.ref || it.error || !it.format) return false;
+    const k = previewKind(it.format);
+    if (k === "image") return FORMATS[it.target || it.format]?.category === "image" || it.target === "pdf" || !it.target;
+    return k === "audio" || k === "video";
+  };
+  const applyEdits = (key: string, e: JobOptions) => {
+    update(key, (it) => ({ edits: Object.fromEntries(Object.entries({ ...e }).filter(([, v]) => v !== undefined)) as JobOptions, job: it.job && ["failed", "canceled"].includes(states[it.job.id]?.status ?? "") ? undefined : it.job }));
+    setEditing(null);
+    setAnnounce("Änderungen übernommen.");
+  };
+  const pdfFiles = pageEditor ? items.filter((i) => i.ref && !i.error && i.format === "pdf").map((i) => ({ key: i.key, name: i.file.name, ref: i.ref! })) : [];
+  const clipFiles = audioEditor ? items.filter((i) => i.ref && !i.error).map((i) => ({ key: i.key, name: i.file.name, file: i.file, ref: i.ref! })) : [];
+  const compact = items.length > 0;
+
   return (
     <div className="space-y-5">
       {config?.maintenanceMessage && <Notice tone="warn">{config.maintenanceMessage}</Notice>}
@@ -250,23 +279,30 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
           setDragOver(false);
           addFiles(e.dataTransfer.files);
         }}
-        className={`relative rounded-2xl border-2 border-dashed transition-colors ${dragOver ? "border-accent-fg bg-accent-soft" : "border-line bg-surface hover:border-muted/50"}`}
+        className={`group/drop relative overflow-hidden rounded-2xl border-2 border-dashed transition-[border-color,background-color,transform] duration-300 ${dragOver ? "scale-[1.01] border-accent-bright bg-accent-soft" : "border-line-strong bg-surface/70 hover:border-accent/70 hover:bg-surface"}`}
       >
-        <input ref={inputRef} type="file" multiple={!single} accept={accept} className="peer sr-only" id={`file-${tool.slug}`} onChange={(e) => {
+        <div aria-hidden className={`pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_80%_at_50%_0%,color-mix(in_srgb,var(--accent)_22%,transparent),transparent_70%)] transition-opacity duration-500 ${dragOver ? "opacity-100" : "opacity-40 group-hover/drop:opacity-80"}`} />
+        <input ref={inputRef} type="file" multiple accept={accept} className="peer sr-only" id={`file-${tool.slug}`} onChange={(e) => {
           if (e.target.files) addFiles(e.target.files);
           e.target.value = "";
         }} />
-        <label htmlFor={`file-${tool.slug}`} className="flex cursor-pointer flex-col items-center gap-3 rounded-2xl px-6 py-10 text-center peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--focus)] sm:py-12">
-          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft text-accent-fg">
-            <FileUp className="h-6 w-6" aria-hidden />
+        <label htmlFor={`file-${tool.slug}`} className={`relative flex cursor-pointer items-center rounded-2xl text-center peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--focus)] ${compact ? "flex-row justify-center gap-3 px-5 py-4" : "flex-col gap-4 px-6 py-12 sm:py-14"}`}>
+          <span className={`flex items-center justify-center rounded-2xl border border-accent/50 bg-accent-soft text-accent-fg shadow-[0_0_40px_-10px_var(--accent-bright)] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/drop:-translate-y-1 group-hover/drop:scale-105 ${compact ? "h-10 w-10" : "h-14 w-14"} ${dragOver ? "-translate-y-1 scale-110" : ""}`}>
+            {compact ? <Plus className="h-5 w-5" aria-hidden /> : <FileUp className="h-7 w-7" aria-hidden />}
           </span>
-          <span className="text-base font-medium">{single ? "PDF auswählen oder hierher ziehen" : "Dateien auswählen oder hierher ziehen"}</span>
-          <span className="text-sm text-muted">
-            {universal ? "Bilder, Audio, Video, Dokumente und PDF" : tool.sources.slice(0, 10).map((f) => FORMATS[f].label.split(" ")[0]).join(", ") + (tool.sources.length > 10 ? " …" : "")} · bis {config?.maxUploadMb ?? "…"} MB pro Datei
-          </span>
+          {compact ? (
+            <span className="text-sm font-semibold">Weitere Dateien hinzufügen <span className="font-normal text-muted">oder hierher ziehen</span></span>
+          ) : (
+            <>
+              <span className="text-lg font-bold">{dragOver ? "Loslassen zum Hochladen" : pageEditor ? "PDFs auswählen oder hierher ziehen" : "Dateien auswählen oder hierher ziehen"}</span>
+              <span className="text-sm text-muted">
+                {universal ? "Bilder, Audio, Video, Dokumente und PDF" : tool.sources.slice(0, 10).map((f) => FORMATS[f].label.split(" ")[0]).join(", ") + (tool.sources.length > 10 ? " …" : "")} · bis {config?.maxUploadMb ?? "…"} MB pro Datei
+              </span>
+            </>
+          )}
         </label>
       </div>
-      <p className="flex items-start gap-2 text-xs text-muted">
+      <p className="flex items-start gap-2 text-xs text-subtle">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
         <span>
           Dateien und Ergebnisse werden nach {retention} Stunden automatisch gelöscht – oder sofort über «Löschen». Während dieser Zeit können Administratoren von SwissHub auf die Dateien zugreifen. <a href="/hinweise" className="underline hover:text-fg">Mehr erfahren</a>
@@ -277,15 +313,34 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
         {announce}
       </div>
 
+      {/* Uploads in progress / failed (editors only show finished uploads) */}
+      {(pageEditor || audioEditor) && items.some((i) => !i.ref || i.error) && (
+        <ul className="space-y-2">
+          {items.filter((i) => !i.ref || i.error).map((it) => (
+            <li key={it.key} className="card p-3">
+              <UploadLine item={it} onRemove={() => removeItem(it)} />
+              {it.error && <Notice tone="error" className="mt-2">{it.error}</Notice>}
+            </li>
+          ))}
+        </ul>
+      )}
+
       {/* File list */}
-      {items.length > 0 && !single && (
+      {items.length > 0 && !pageEditor && !audioEditor && (
         multi ? (
           <SortableFiles
+            grid
             items={items.map((i) => ({ key: i.key, label: i.file.name }))}
             onReorder={(keys) => setItems((list) => keys.map((k) => list.find((i) => i.key === k)!).filter(Boolean))}
             render={(key) => {
               const it = items.find((i) => i.key === key)!;
-              return <UploadLine item={it} onRemove={() => removeItem(it)} />;
+              return (
+                <div className="space-y-2">
+                  <FilePreview file={it.file} format={it.format} fileRef={it.ref} className="aspect-[4/3] w-full rounded-lg border border-line" />
+                  <UploadLine item={it} onRemove={() => removeItem(it)} compact />
+                  {it.error && <Notice tone="error">{it.error}</Notice>}
+                </div>
+              );
             }}
           />
         ) : (
@@ -294,40 +349,76 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
               const r = it.job ? resolve(it.job.id) : null;
               const targets = targetsFor(it.format);
               const locked = !!r && (r.state === null || ["queued", "running", "succeeded"].includes(r.state.status));
+              const editable = canEdit(it) && !locked;
               return (
-                <li key={it.key} className="rounded-xl border border-line bg-surface p-4">
-                  <UploadLine item={it} onRemove={() => removeItem(it)}>
-                    {tool.tool === "convert" && it.ref && !it.error && (
-                      <select
-                        aria-label={`Zielformat für ${it.file.name}`}
-                        className={`${inputClass} h-9 w-auto min-w-36`}
-                        value={it.target ?? ""}
-                        disabled={locked}
-                        onChange={(e) => update(it.key, { target: e.target.value as FormatId })}
-                      >
-                        <option value="">Zielformat wählen …</option>
-                        {targets.map((t) => (
-                          <option key={t} value={t}>
-                            {t === it.format ? `${FORMATS[t].label} (gleiches Format)` : FORMATS[t].label}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </UploadLine>
-                  {it.error && <Notice tone="error" className="mt-3">{it.error}</Notice>}
-                  {r && (
-                    <div className="mt-3 border-t border-line pt-3">
-                      {r.state ? (
-                        <JobView
-                          job={r.state}
-                          onCancel={() => cancelJob(r.ref).catch(() => {})}
-                          onRetry={(pw) => retry(it, pw)}
-                        />
-                      ) : (
-                        <ProgressBar value={null} label="Auftrag wird angelegt" />
+                <li key={it.key} className="card-tech pop-in overflow-hidden">
+                  <div className="flex flex-col gap-0 sm:flex-row">
+                    <button
+                      type="button"
+                      disabled={!editable}
+                      onClick={() => setEditing(it.key)}
+                      className="group/pv relative shrink-0 border-b border-line sm:w-56 sm:border-b-0 sm:border-r disabled:cursor-default"
+                      aria-label={editable ? `${it.file.name} im Editor öffnen` : `Vorschau von ${it.file.name}`}
+                    >
+                      <FilePreview file={it.file} format={it.format} fileRef={it.ref} className="aspect-[16/10] w-full sm:aspect-auto sm:h-full sm:min-h-36" />
+                      {editable && (
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition-all duration-300 group-hover/pv:bg-black/45 group-hover/pv:opacity-100">
+                          <span className="flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-black shadow-lg">
+                            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden /> Bearbeiten
+                          </span>
+                        </span>
+                      )}
+                    </button>
+                    <div className="min-w-0 flex-1 space-y-3 p-4">
+                      <UploadLine item={it} onRemove={() => removeItem(it)}>
+                        {tool.tool === "convert" && it.ref && !it.error && (
+                          <select
+                            aria-label={`Zielformat für ${it.file.name}`}
+                            className={`${inputClass} h-9 !w-auto min-w-36`}
+                            value={it.target ?? ""}
+                            disabled={locked}
+                            onChange={(e) => update(it.key, { target: e.target.value as FormatId })}
+                          >
+                            <option value="">Zielformat wählen …</option>
+                            {targets.map((t) => (
+                              <option key={t} value={t}>
+                                {t === it.format ? `${FORMATS[t].label} (gleiches Format)` : FORMATS[t].label}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </UploadLine>
+                      {(editable || (it.edits && Object.keys(it.edits).length > 0)) && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {editable && (
+                            <button type="button" onClick={() => setEditing(it.key)} className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${tool.focus ? "btn-primary" : "btn-secondary"}`}>
+                              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden /> <span>{previewKind(it.format) === "image" ? "Zuschneiden & drehen" : "Schneiden"}</span>
+                            </button>
+                          )}
+                          {editChips(it.edits).map((c) => (
+                            <span key={c} className="inline-flex items-center gap-1 rounded-full border border-accent/40 bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent-fg">
+                              <Sparkles className="h-3 w-3" aria-hidden /> {c}
+                            </span>
+                          ))}
+                          {it.edits && Object.keys(it.edits).length > 0 && !locked && (
+                            <button type="button" className="text-[11px] font-medium text-subtle underline hover:text-fg" onClick={() => update(it.key, { edits: undefined })}>
+                              Änderungen verwerfen
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      {it.error && <Notice tone="error">{it.error}</Notice>}
+                      {r && (
+                        <div className="border-t border-line pt-3">
+                          {r.state ? (
+                            <JobView job={r.state} onCancel={() => cancelJob(r.ref).catch(() => {})} onRetry={(pw) => retry(it, pw)} />
+                          ) : (
+                            <ProgressBar value={null} label="Auftrag wird angelegt" />
+                          )}
+                        </div>
                       )}
                     </div>
-                  )}
+                  </div>
                 </li>
               );
             })}
@@ -335,22 +426,56 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
         )
       )}
 
-      {single && items[0] && (
-        <div className="rounded-xl border border-line bg-surface p-4">
-          <UploadLine item={items[0]} onRemove={() => removeItem(items[0])} />
-          {items[0].error && <Notice tone="error" className="mt-3">{items[0].error}</Notice>}
-        </div>
+      {/* Editors */}
+      {editItem?.ref && editItem.format && previewKind(editItem.format) === "image" && (
+        <ImageEditor file={editItem.file} format={editItem.format} fileRef={editItem.ref} initial={editItem.edits ?? {}} onApply={(e) => applyEdits(editItem.key, e)} onClose={() => setEditing(null)} />
+      )}
+      {editItem?.ref && editItem.format && previewKind(editItem.format) === "audio" && (
+        <AudioEditor file={editItem.file} fileRef={editItem.ref} initial={editItem.edits ?? {}} onApply={(e) => applyEdits(editItem.key, e)} onClose={() => setEditing(null)} />
+      )}
+      {editItem?.ref && editItem.format && previewKind(editItem.format) === "video" && (
+        <VideoEditor
+          file={editItem.file}
+          fileRef={editItem.ref}
+          initial={editItem.edits ?? {}}
+          allowMute={!editItem.target || FORMATS[editItem.target].category === "video"}
+          onApply={(e) => applyEdits(editItem.key, e)}
+          onClose={() => setEditing(null)}
+        />
+      )}
+
+      {pageEditor && pdfFiles.length > 0 && (
+        <PdfPageEditor files={pdfFiles} password={password} onJob={(job) => {
+          track(job);
+          setMultiJob(job);
+        }} />
+      )}
+
+      {audioEditor && clipFiles.length > 0 && (
+        <AudioJoinEditor
+          clips={clipFiles}
+          extraOptions={{}}
+          onReorder={(keys) => setItems((list) => [...keys.map((k) => list.find((i) => i.key === k)!).filter(Boolean), ...list.filter((i) => !keys.includes(i.key))])}
+          onRemove={(key) => {
+            const it = items.find((i) => i.key === key);
+            if (it) removeItem(it);
+          }}
+          onJob={(job) => {
+            track(job);
+            setMultiJob(job);
+          }}
+        />
       )}
 
       {/* Batch target */}
       {tool.tool === "convert" && doneUploads.length > 1 && commonTargets.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl bg-surface-2 px-4 py-3">
-          <label htmlFor={`batch-${tool.slug}`} className="text-sm font-medium">
+        <div className="card flex flex-wrap items-center gap-3 px-4 py-3">
+          <label htmlFor={`batch-${tool.slug}`} className="text-sm font-semibold">
             Alle umwandeln in
           </label>
           <select
             id={`batch-${tool.slug}`}
-            className={`${inputClass} h-9 w-auto min-w-36`}
+            className={`${inputClass} h-9 !w-auto min-w-36`}
             value={batchTarget}
             onChange={(e) => {
               const t = e.target.value as FormatId;
@@ -368,9 +493,9 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
         </div>
       )}
 
-      {tool.tool === "compress" && (
+      {tool.tool === "compress" && items.length > 0 && (
         <div className="space-y-2">
-          <h2 className="text-sm font-medium">Komprimierungsstufe</h2>
+          <h2 className="meta">Komprimierungsstufe</h2>
           <CompressPresets value={options.preset} onChange={(p) => setOptions((o) => ({ ...o, preset: p }))} />
         </div>
       )}
@@ -379,58 +504,67 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
         <ul className="space-y-1 text-sm text-muted">
           {notes.map((n) => (
             <li key={n} className="flex gap-2">
-              <span aria-hidden>•</span>
+              <span aria-hidden className="text-accent-fg">•</span>
               <span>{n}</span>
             </li>
           ))}
         </ul>
       )}
 
-      {single && items[0]?.ref && !items[0].error && (
-        <PdfPageEditor file={items[0].ref} password={password} onJob={(job) => {
-          track(job);
-          setMultiJob(job);
-        }} />
+      {items.length > 0 && !pageEditor && !audioEditor && (
+        <OptionsPanel
+          ctx={{ tool, sources: formats.length ? formats : [...tool.sources], targets: tool.tool === "convert" ? (chosenTargets.length ? chosenTargets : commonTargets) : [], sheets }}
+          options={options}
+          set={(p) => setOptions((o) => ({ ...o, ...p }))}
+          password={password}
+          setPassword={setPassword}
+        />
       )}
-
-      {items.length > 0 && <OptionsPanel
-        ctx={{ tool, sources: formats.length ? formats : [...tool.sources], targets: tool.tool === "convert" ? (chosenTargets.length ? chosenTargets : commonTargets) : [], sheets }}
-        options={options}
-        set={(p) => setOptions((o) => ({ ...o, ...p }))}
-        password={password}
-        setPassword={setPassword}
-      />}
 
       {formError && <Notice tone="error">{formError}</Notice>}
 
-      {!single && items.length > 0 && (
+      {!pageEditor && !audioEditor && items.length > 0 && (
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="primary" onClick={startAll} disabled={!doneUploads.length}>
             <Play className="h-4 w-4" aria-hidden />
-            {multi ? (tool.tool === "pdf_merge" ? "PDFs zusammenfügen" : "PDF erstellen") : tool.tool === "compress" ? "Komprimieren" : tool.tool === "pdf_ocr" ? "Text erkennen" : tool.tool === "pdf_split" ? "Aufteilen" : "Konvertieren"}
+            <span>{multi ? (tool.tool === "pdf_merge" ? "PDFs zusammenfügen" : "PDF erstellen") : tool.tool === "compress" ? "Komprimieren" : tool.tool === "pdf_ocr" ? "Text erkennen" : tool.tool === "pdf_split" ? "Aufteilen" : "Konvertieren"}</span>
           </Button>
           {succeededRefs.length > 1 && (
             <ButtonLink href={zipUrl(succeededRefs)}>
               <FileArchive className="h-4 w-4" aria-hidden /> Alle als ZIP ({succeededRefs.length})
             </ButtonLink>
           )}
-          {items.length > 0 && (
-            <Button
-              variant="ghost"
-              onClick={async () => {
-                for (const it of items) await removeItem(it);
-                setMultiJob(null);
-              }}
-            >
-              <Trash2 className="h-4 w-4" aria-hidden /> Alle löschen
-            </Button>
+          <Button
+            variant="ghost"
+            onClick={async () => {
+              for (const it of items) await removeItem(it);
+              setMultiJob(null);
+            }}
+          >
+            <Trash2 className="h-4 w-4" aria-hidden /> Alle löschen
+          </Button>
+          {anyActive && (
+            <span className="flex items-center gap-2 text-sm text-muted">
+              <span className="pulse-dot text-accent-bright" aria-hidden /> Verarbeitung läuft …
+            </span>
           )}
-          {anyActive && <span className="text-sm text-muted">Verarbeitung läuft …</span>}
         </div>
       )}
 
+      {(pageEditor || audioEditor) && items.length > 0 && (
+        <Button
+          variant="ghost"
+          onClick={async () => {
+            for (const it of items) await removeItem(it);
+            setMultiJob(null);
+          }}
+        >
+          <Trash2 className="h-4 w-4" aria-hidden /> Alle Dateien löschen
+        </Button>
+      )}
+
       {multiState && (
-        <div className="rounded-xl border border-line bg-surface p-4">
+        <div className="card-tech pop-in p-4">
           {multiState.state ? (
             <JobView job={multiState.state} onCancel={() => cancelJob(multiState.ref).catch(() => {})} onRetry={async (pw) => {
               const job = await retryJob(multiState.ref, pw ?? (password || undefined)).catch((e) => {
@@ -451,19 +585,35 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
   );
 }
 
-function UploadLine({ item, onRemove, children }: { item: Item; onRemove: () => void; children?: React.ReactNode }) {
+/** Short labels for the edits applied to a file. */
+function editChips(e: JobOptions | undefined): string[] {
+  if (!e) return [];
+  const out: string[] = [];
+  if (e.crop) out.push(`Zuschnitt ${e.crop.width}×${e.crop.height}`);
+  if (e.rotate) out.push(`Gedreht ${e.rotate}°`);
+  if (e.flip || e.flop) out.push("Gespiegelt");
+  if (e.width || e.height) out.push(`Grösse ${e.width ?? "auto"}×${e.height ?? "auto"}`);
+  if (e.trimStart !== undefined || e.trimEnd !== undefined) out.push(`${fmtTime(e.trimStart ?? 0)} – ${e.trimEnd !== undefined ? fmtTime(e.trimEnd) : "Ende"}`);
+  if (e.fadeIn || e.fadeOut) out.push("Blenden");
+  if (e.volume) out.push(`${e.volume > 0 ? "+" : ""}${e.volume} dB`);
+  if (e.normalize) out.push("Normalisiert");
+  if (e.mute) out.push("Ohne Ton");
+  return out;
+}
+
+function UploadLine({ item, onRemove, children, compact = false }: { item: Item; onRemove: () => void; children?: React.ReactNode; compact?: boolean }) {
   const u = item.upload;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="truncate text-sm font-medium" title={item.file.name}>
+            <span className="truncate text-sm font-semibold" title={item.file.name}>
               {item.file.name}
             </span>
             {item.format && <Badge tone="accent">{FORMATS[item.format].label}</Badge>}
           </div>
-          <div className="text-xs text-muted">
+          <div className="mt-0.5 text-xs text-subtle">
             {formatBytes(item.file.size)}
             {u.state === "uploading" && ` · Upload ${Math.round((u.loaded / Math.max(1, u.total)) * 100)} %`}
             {u.state === "queued" && " · wartet auf Upload"}
@@ -474,7 +624,7 @@ function UploadLine({ item, onRemove, children }: { item: Item; onRemove: () => 
         {children}
         <Button size="sm" variant="ghost" onClick={onRemove} aria-label={u.state === "uploading" ? `Upload von ${item.file.name} abbrechen` : `${item.file.name} löschen`}>
           {u.state === "uploading" ? <X className="h-4 w-4" aria-hidden /> : <Trash2 className="h-4 w-4" aria-hidden />}
-          <span className="hidden sm:inline">{u.state === "uploading" ? "Abbrechen" : "Löschen"}</span>
+          {!compact && <span className="hidden sm:inline">{u.state === "uploading" ? "Abbrechen" : "Löschen"}</span>}
         </Button>
       </div>
       {u.state === "uploading" && <ProgressBar value={u.loaded / Math.max(1, u.total)} label={`Upload ${item.file.name}`} />}

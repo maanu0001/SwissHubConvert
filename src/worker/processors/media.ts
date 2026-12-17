@@ -166,6 +166,87 @@ function audioEncoderArgs(ctx: JobContext, target: FormatId, a: Stream): string[
   }
 }
 
+/** Volume, loudness normalisation and fades (editor options). `length` is the output duration. */
+function audioFilters(ctx: JobContext, length: number): string[] {
+  const o = ctx.options;
+  const f: string[] = [];
+  if (o.volume) f.push(`volume=${o.volume.toFixed(2)}dB`);
+  if (o.normalize) f.push("loudnorm=I=-16:TP=-1.5:LRA=11");
+  if (o.fadeIn && o.fadeIn > 0) f.push(`afade=t=in:st=0:d=${Math.min(o.fadeIn, length || o.fadeIn).toFixed(3)}`);
+  if (o.fadeOut && o.fadeOut > 0 && length > 0) {
+    const d = Math.min(o.fadeOut, length);
+    f.push(`afade=t=out:st=${Math.max(0, length - d).toFixed(3)}:d=${d.toFixed(3)}`);
+  }
+  return f;
+}
+
+/**
+ * Audio editor: joins one or more clips (audio or the sound of videos) in the given order, each
+ * optionally trimmed, with optional crossfade, volume, normalisation and fades.
+ */
+export async function joinAudio(ctx: JobContext, target: FormatId): Promise<ProcessResult> {
+  const o = ctx.options;
+  const probes: Probe[] = [];
+  for (const input of ctx.inputs) {
+    ctx.setStage("Dateien werden analysiert");
+    const p = await probe(ctx, input.path);
+    if (!p.audio[0]) throw new JobError("no_audio", `«${input.name}» enthält keine Audiospur.`);
+    probes.push(p);
+  }
+  const segs = ctx.inputs.map((input, i) => {
+    const dur = probes[i].duration;
+    const c = o.clips?.[i] ?? {};
+    const start = Math.max(0, Math.min(c.start ?? 0, dur || (c.start ?? 0)));
+    const end = c.end !== undefined && (!dur || c.end < dur) ? c.end : dur;
+    if (!(end > start)) throw new JobError("bad_trim", `Der Zeitbereich von «${input.name}» ist leer oder liegt ausserhalb der Datei.`);
+    return { start, end, len: end - start };
+  });
+  let xf = ctx.inputs.length > 1 && o.crossfade ? o.crossfade : 0;
+  if (xf) xf = Math.min(xf, ...segs.map((s) => s.len / 2));
+  const total = segs.reduce((a, s) => a + s.len, 0) - xf * (segs.length - 1);
+  const s = await getSettings();
+  if (total > s.maxVideoMinutes * 4 * 60) throw new JobError("too_long", `Das Ergebnis wäre zu lang (maximal ${s.maxVideoMinutes * 4} Minuten).`);
+
+  const first = probes[0].audio[0];
+  const sr = o.sampleRate ?? (target === "opus" ? 48000 : Math.min(48000, Math.max(...probes.map((p) => Number(p.audio[0].sample_rate) || 44100))));
+  const ch = o.channels ?? (probes.some((p) => (p.audio[0].channels ?? 2) > 1) ? 2 : 1);
+  const layout = ch === 1 ? "mono" : "stereo";
+  const parts: string[] = [];
+  segs.forEach((g, i) => {
+    parts.push(`[${i}:${probes[i].audio[0].index}]atrim=start=${g.start.toFixed(3)}:end=${g.end.toFixed(3)},asetpts=PTS-STARTPTS,aresample=${sr},aformat=sample_fmts=fltp:channel_layouts=${layout}[a${i}]`);
+  });
+  let last: string;
+  if (segs.length === 1) last = "a0";
+  else if (xf > 0) {
+    last = "a0";
+    for (let i = 1; i < segs.length; i++) {
+      parts.push(`[${last}][a${i}]acrossfade=d=${xf.toFixed(3)}:c1=tri:c2=tri[x${i}]`);
+      last = `x${i}`;
+    }
+  } else {
+    parts.push(`${segs.map((_, i) => `[a${i}]`).join("")}concat=n=${segs.length}:v=0:a=1[cat]`);
+    last = "cat";
+  }
+  const post = audioFilters(ctx, total);
+  if (o.normalize) post.push(`aresample=${sr}`);
+  parts.push(`[${last}]${post.length ? post.join(",") : "anull"}[out]`);
+
+  const out = ctx.tmp(`result.${FORMATS[target].extensions[0]}`);
+  const args: string[] = [];
+  for (const input of ctx.inputs) {
+    if (input.format === "ts" || input.format === "mpeg") args.push("-fflags", "+genpts");
+    args.push("-i", input.path);
+  }
+  args.push("-filter_complex", parts.join(";"), "-map", "[out]", "-vn", "-sn", "-dn", "-map_metadata", "-1");
+  args.push(...audioEncoderArgs(ctx, target, first), "-ar", String(sr), "-ac", String(ch));
+  if (target === "mp3") args.push("-id3v2_version", "3", "-write_id3v1", "1");
+  if (target === "m4a") args.push("-movflags", "+faststart");
+  args.push("-f", AUDIO_MUXER[target], out);
+  await runFfmpeg(ctx, args, total, ctx.inputs.length > 1 ? "Clips werden zusammengefügt" : "Audio wird bearbeitet");
+  const name = outName(ctx.inputs[0].name, target, ctx.inputs.length > 1 ? "-zusammengefuegt" : "-bearbeitet");
+  return { path: out, name, format: target, resultInfo: { duration: Math.round(total * 10) / 10, clips: segs.length } };
+}
+
 /** Audio conversion and extraction (source may be audio or video). */
 export async function convertAudio(ctx: JobContext, target: FormatId, opts: { fromVideo?: boolean; forceReencode?: boolean } = {}): Promise<ProcessResult> {
   const input = ctx.inputs[0];
@@ -175,7 +256,8 @@ export async function convertAudio(ctx: JobContext, target: FormatId, opts: { fr
   await checkDuration(p, !!opts.fromVideo);
   const o = ctx.options;
   const tr = trimArgs(ctx, p.duration);
-  const filtersRequested = !!(o.sampleRate || o.channels || o.bitrate || (target === "m4a" && o.alac && a.codec_name !== "alac"));
+  const af = audioFilters(ctx, tr.length);
+  const filtersRequested = !!(af.length || o.sampleRate || o.channels || o.bitrate || (target === "m4a" && o.alac && a.codec_name !== "alac"));
   const canCopy = !opts.forceReencode && !filtersRequested && (AUDIO_COPYABLE[target] ?? []).includes(a.codec_name ?? "");
   const out = ctx.tmp(`result.${FORMATS[target].extensions[0]}`);
 
@@ -189,7 +271,9 @@ export async function convertAudio(ctx: JobContext, target: FormatId, opts: { fr
     args.push("-c:a", "copy");
   } else {
     args.push(...audioEncoderArgs(ctx, target, a));
+    if (af.length) args.push("-af", af.join(","));
     if (o.sampleRate) args.push("-ar", String(o.sampleRate));
+    else if (o.normalize) args.push("-ar", String(Math.min(48000, Number(a.sample_rate) || 44100)));
     else if (target === "opus") args.push("-ar", "48000");
     else if (target === "wma" && Number(a.sample_rate) > 48000) args.push("-ar", "48000");
     else if (target === "mp3" && Number(a.sample_rate) > 48000) args.push("-ar", "48000");

@@ -23,16 +23,20 @@ export default async function ToolPage({ params }: { params: Promise<{ slug: str
   const related = TOOLS.filter((t) => t.category === tool.category && t.slug !== tool.slug).slice(0, 6);
   const compressInfo = tool.tool === "compress" ? tool.sources.map((f) => getCompression(f)).filter(Boolean) : [];
   return (
-    <div className="mx-auto max-w-4xl px-4 pb-16 pt-8 sm:px-6">
-      <Link href={`/kategorie/${categorySlug(tool.category)}`} className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg">
-        <ChevronLeft className="h-4 w-4" aria-hidden /> {CATEGORY_LABELS[tool.category]}
+    <div className="relative isolate">
+      <div aria-hidden className="hero-veil absolute inset-x-0 top-0 -z-20 h-80" />
+      <div aria-hidden className="tech-grid absolute inset-x-0 top-0 -z-10 h-80 opacity-60" />
+    <div className="mx-auto max-w-5xl px-4 pb-16 pt-8 sm:px-6">
+      <Link href={`/kategorie/${categorySlug(tool.category)}`} className="reveal group inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-fg">
+        <ChevronLeft className="h-4 w-4 transition-transform group-hover:-translate-x-0.5" aria-hidden /> {CATEGORY_LABELS[tool.category]}
       </Link>
-      <h1 className="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl">{tool.title}</h1>
-      <p className="mt-2 max-w-2xl text-muted">{tool.description}</p>
-      <div className="mt-8">{tool.tool === "link_download" ? <LinkDownloader /> : <Converter tool={tool} />}</div>
+      <p className="eyebrow reveal mt-5" style={{ ["--d" as string]: "60ms" }}>Werkzeug</p>
+      <h1 className="heading-lg reveal mt-2" style={{ ["--d" as string]: "100ms" }}>{tool.title}</h1>
+      <p className="reveal mt-3 max-w-2xl text-muted" style={{ ["--d" as string]: "160ms" }}>{tool.description}</p>
+      <div className="reveal mt-8" style={{ ["--d" as string]: "220ms" }}>{tool.tool === "link_download" ? <LinkDownloader /> : <Converter tool={tool} />}</div>
 
       {compressInfo.length > 0 && (
-        <details className="mt-8 rounded-xl border border-line bg-surface">
+        <details className="card mt-8">
           <summary className="cursor-pointer px-4 py-3 text-sm font-medium">So wird komprimiert</summary>
           <dl className="grid gap-3 border-t border-line px-4 py-4 text-sm sm:grid-cols-2">
             {compressInfo.map((c) => (
@@ -47,8 +51,8 @@ export default async function ToolPage({ params }: { params: Promise<{ slug: str
       )}
 
       {related.length > 0 && (
-        <section aria-labelledby="verwandt" className="mt-12">
-          <h2 id="verwandt" className="mb-3 text-base font-semibold">
+        <section aria-labelledby="verwandt" className="mt-14" data-reveal>
+          <h2 id="verwandt" className="mb-4 text-lg font-bold">
             Weitere Werkzeuge
           </h2>
           <ul className="grid gap-3 sm:grid-cols-2">
@@ -60,6 +64,7 @@ export default async function ToolPage({ params }: { params: Promise<{ slug: str
           </ul>
         </section>
       )}
+    </div>
     </div>
   );
 }

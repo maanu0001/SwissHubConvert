@@ -50,7 +50,7 @@ export function LinkDownloader() {
 
   return (
     <div className="space-y-5">
-      <form onSubmit={submit} className="space-y-4 rounded-2xl border border-line bg-surface p-5">
+      <form onSubmit={submit} className="space-y-4 card-tech rounded-2xl p-5">
         <label htmlFor="link-url" className="block text-sm font-medium">
           Link
         </label>

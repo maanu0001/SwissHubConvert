@@ -228,13 +228,28 @@ export async function pdfSplit(ctx: JobContext): Promise<ProcessResult> {
 
 export async function pdfEdit(ctx: JobContext): Promise<ProcessResult> {
   const input = ctx.inputs[0];
-  const pdf = await unlockedPdf(ctx, input);
-  const total = await pageCount(ctx, pdf);
+  const pdfs: string[] = [];
+  const totals: number[] = [];
+  for (let i = 0; i < ctx.inputs.length; i++) {
+    pdfs.push(await unlockedPdf(ctx, ctx.inputs[i], i));
+    totals.push(await pageCount(ctx, pdfs[i]));
+  }
   const ops = ctx.options.pageOps ?? [];
   if (!ops.length) throw new JobError("bad_pages", "Es muss mindestens eine Seite übrig bleiben.");
-  for (const op of ops) if (op.page > total) throw new JobError("bad_pages", `Seite ${op.page} existiert nicht (die PDF hat ${total} Seiten).`);
+  for (const op of ops) {
+    const fi = op.file ?? 0;
+    if (fi >= pdfs.length) throw new JobError("bad_pages", "Ungültige Datei in der Seitenliste.");
+    if (op.page > totals[fi]) throw new JobError("bad_pages", `Seite ${op.page} existiert nicht (die PDF hat ${totals[fi]} Seiten).`);
+  }
+  // Consecutive pages from the same file become one qpdf page spec ("file 1,2,5").
+  const pageArgs: string[] = [];
+  for (const op of ops) {
+    const f = pdfs[op.file ?? 0];
+    if (pageArgs.length && pageArgs[pageArgs.length - 2] === f) pageArgs[pageArgs.length - 1] += `,${op.page}`;
+    else pageArgs.push(f, String(op.page));
+  }
   const ordered = ctx.tmp("geordnet.pdf");
-  await qpdf(ctx, ["--empty", "--pages", pdf, ops.map((o) => o.page).join(","), "--", ordered], "Seiten werden neu angeordnet");
+  await qpdf(ctx, ["--empty", "--pages", ...pageArgs, "--", ordered], "Seiten werden neu angeordnet");
   const rot: Record<number, number[]> = {};
   ops.forEach((o, i) => {
     if (o.rotate) (rot[o.rotate] ??= []).push(i + 1);
@@ -243,23 +258,27 @@ export async function pdfEdit(ctx: JobContext): Promise<ProcessResult> {
   const rotArgs = Object.entries(rot).map(([deg, pages]) => `--rotate=+${deg}:${pages.join(",")}`);
   if (rotArgs.length) await qpdf(ctx, [ordered, ...rotArgs, out], "Seiten werden gedreht");
   else await fsp.rename(ordered, out);
-  return { path: out, name: outName(input.name, "pdf", "-bearbeitet"), format: "pdf", resultInfo: { pages: ops.length } };
+  return { path: out, name: outName(input.name, "pdf", "-bearbeitet"), format: "pdf", resultInfo: { pages: ops.length, files: pdfs.length } };
 }
 
 export async function pdfThumbs(ctx: JobContext): Promise<ProcessResult> {
-  const input = ctx.inputs[0];
-  const pdf = await unlockedPdf(ctx, input);
+  const pdf = await unlockedPdf(ctx, ctx.inputs[0]);
+  return pageThumbs(ctx, pdf);
+}
+
+/** Renders page thumbnails (max. 300 pages) of a PDF into a ZIP with entries p-<n>.png. */
+export async function pageThumbs(ctx: JobContext, pdf: string, extra: Record<string, unknown> = {}): Promise<ProcessResult> {
   const total = await pageCount(ctx, pdf);
   const n = Math.min(total, 300);
   const dir = ctx.tmp("thumbs");
-  await fsp.mkdir(dir);
+  await fsp.mkdir(dir, { recursive: true });
   ctx.setStage("Vorschaubilder werden erstellt");
-  await exec(BIN.pdftocairo, ["-png", "-scale-to", "240", "-f", "1", "-l", String(n), pdf, path.join(dir, "p")], { signal: ctx.signal, timeoutMs: 600_000, env: env(ctx) });
+  await exec(BIN.pdftocairo, ["-png", "-scale-to", "360", "-f", "1", "-l", String(n), pdf, path.join(dir, "p")], { signal: ctx.signal, timeoutMs: 600_000, env: env(ctx) });
   const files = (await fsp.readdir(dir)).sort();
   const out = ctx.tmp("thumbs.zip");
   // pdftocairo pads numbers depending on page count; normalise to p-<n>.png
   await zipFiles(files.map((f) => ({ path: path.join(dir, f), name: `p-${Number(/(\d+)\.png$/.exec(f)?.[1])}.png` })), out, false);
-  return { path: out, name: "vorschau.zip", format: "zip", resultInfo: { pages: total, thumbs: files.length } };
+  return { path: out, name: "vorschau.zip", format: "zip", resultInfo: { kind: "pages", pages: total, thumbs: files.length, ...extra } };
 }
 
 // ---------------------------------------------------------------------------

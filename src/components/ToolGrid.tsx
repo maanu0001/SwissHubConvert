@@ -8,12 +8,12 @@ import { CategoryIcon } from "./ToolIcon";
 
 export function ToolCard({ t }: { t: ToolDef }) {
   return (
-    <Link href={`/werkzeug/${t.slug}`} className="group flex h-full items-start gap-3 rounded-xl border border-line bg-surface p-4 transition-colors hover:border-muted/40 hover:bg-surface-2">
-      <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-fg">
+    <Link href={`/werkzeug/${t.slug}`} className="card-interactive group flex h-full items-start gap-3 p-4">
+      <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-accent/40 bg-accent-soft text-accent-fg transition-transform duration-300 group-hover:scale-110">
         <CategoryIcon category={t.category} className="h-4.5 w-4.5" />
       </span>
       <span className="min-w-0">
-        <span className="block text-sm font-medium group-hover:text-accent-fg">{t.title}</span>
+        <span className="block text-sm font-semibold">{t.title}</span>
         <span className="mt-0.5 line-clamp-2 block text-xs text-muted">{t.description}</span>
       </span>
     </Link>
@@ -33,7 +33,7 @@ export function ToolGrid() {
             type="search"
             aria-label="Werkzeuge durchsuchen"
             placeholder="Suchen, z. B. «heic» oder «pdf verkleinern»"
-            className="h-10 w-full rounded-lg border border-line bg-surface pl-9 pr-3 text-sm placeholder:text-muted/70"
+            className="h-10 w-full rounded-lg border border-line bg-void pl-9 pr-3 text-sm transition-colors placeholder:text-subtle hover:border-line-strong focus:border-accent-fg focus:outline-none"
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
@@ -45,7 +45,7 @@ export function ToolGrid() {
               role="tab"
               aria-selected={cat === c}
               onClick={() => setCat(c)}
-              className={`rounded-full px-3 py-1.5 text-sm transition-colors ${cat === c ? "bg-fg text-bg" : "bg-surface-2 text-muted hover:text-fg"}`}
+              className={`rounded-full border px-3 py-1.5 text-sm font-medium transition-colors ${cat === c ? "border-accent/60 bg-accent-soft text-accent-fg" : "border-line bg-surface text-muted hover:border-line-strong hover:text-fg"}`}
             >
               {c === "all" ? "Alle" : CATEGORY_LABELS[c]}
             </button>
@@ -55,7 +55,7 @@ export function ToolGrid() {
       {results.length ? (
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {results.map((t) => (
-            <li key={t.slug}>
+            <li key={t.slug} className="pop-in">
               <ToolCard t={t} />
             </li>
           ))}

@@ -7,7 +7,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { createJob, cancelJob, deleteInputCascade, validateJob } from "@/lib/jobs";
+import { createJob, createThumbJob, cancelJob, deleteInputCascade, validateJob } from "@/lib/jobs";
 import { query, queryOne, pool } from "@/lib/db";
 import { listZip, readZipEntry } from "@/lib/detect";
 import { isPublicIp, validateUrl } from "@/lib/ssrf";
@@ -123,6 +123,20 @@ describe("PDF-Werkzeuge", () => {
     expect(info).toBe("2");
     const json = JSON.parse(execFileSync("qpdf", ["--json", "--json-key=pages", out.path]).toString());
     expect(json.pages.length).toBe(2);
+  });
+  it("Seiten aus mehreren PDFs kombinieren", async () => {
+    const j = await run("pdf_edit", ["sample.pdf", "scanned.pdf"], { pageOps: [{ page: 1, file: 1 }, { page: 2 }, { page: 1 }, { page: 1, file: 1, rotate: 180 }] });
+    expect(j.error_message ?? "").toBe("");
+    const out = await outputFile(j);
+    expect(execFileSync("qpdf", ["--show-npages", out.path]).toString().trim()).toBe("4");
+    const text = (n: number) => execFileSync("pdftotext", ["-f", String(n), "-l", String(n), out.path, "-"]).toString().trim();
+    // page 1 comes from the scanned (image-only) PDF, page 2 from sample.pdf
+    expect(text(1)).toBe("");
+    expect(text(2).length).toBeGreaterThan(0);
+  });
+  it("ungültiger Dateiindex wird abgelehnt", async () => {
+    const a = await registerInput("sample.pdf");
+    await expect(createJob({ tool: "pdf_edit", inputs: [a], options: { pageOps: [{ page: 1, file: 3 }] } }, client())).rejects.toThrow();
   });
   it("Seiten außerhalb werden verständlich abgelehnt", async () => {
     const j = await run("pdf_edit", ["sample.pdf"], { pageOps: [{ page: 9 }] });
@@ -349,5 +363,67 @@ describe("Abbruch, Neustart, Ablauf", () => {
     await query("UPDATE jobs SET created_at = now() - interval '91 days' WHERE id = $1", [j.id]);
     await runCleanup(() => {});
     expect(await queryOne("SELECT 1 FROM jobs WHERE id = $1", [j.id])).toBeUndefined();
+  });
+});
+
+describe("Audio-Editor", () => {
+  const dur = (p: string) => Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", p]).toString());
+  it("schneidet, blendet und fügt Clips zusammen", async () => {
+    const j = await run("audio_join", ["sample.mp3", "sample.wav"], { clips: [{ start: 0.5, end: 1.5 }, { end: 1 }], fadeIn: 0.2, fadeOut: 0.3, volume: -3 }, "mp3");
+    expect(j.error_message ?? "").toBe("");
+    const out = await outputFile(j);
+    expect(out.row.format).toBe("mp3");
+    expect(out.row.original_name).toMatch(/-zusammengefuegt\.mp3$/);
+    expect(dur(out.path)).toBeGreaterThan(1.8);
+    expect(dur(out.path)).toBeLessThan(2.3);
+  });
+  it("Crossfade verkürzt die Gesamtlänge", async () => {
+    const j = await run("audio_join", ["sample.wav", "sample.wav"], { clips: [{ end: 1 }, { end: 1 }], crossfade: 0.5 }, "wav");
+    expect(j.error_message ?? "").toBe("");
+    const d = dur((await outputFile(j)).path);
+    expect(d).toBeGreaterThan(1.3);
+    expect(d).toBeLessThan(1.7);
+  });
+  it("einzelner Clip mit Trim und Normalisierung", async () => {
+    const j = await run("audio_join", ["sample.flac"], { clips: [{ start: 0.25, end: 1.25 }], normalize: true }, "ogg");
+    expect(j.error_message ?? "").toBe("");
+    const out = await outputFile(j);
+    expect(out.row.original_name).toMatch(/-bearbeitet\.ogg$/);
+    expect(Math.abs(dur(out.path) - 1)).toBeLessThan(0.15);
+  });
+  it("Clip-Ende vor Start wird abgelehnt", async () => {
+    const a = await registerInput("sample.mp3");
+    await expect(createJob({ tool: "audio_join", inputs: [a], options: { clips: [{ start: 2, end: 1 }] }, target: "mp3" as never }, client())).rejects.toThrow();
+  });
+  it("Fades und Lautstärke bei normaler Audio-Konvertierung", async () => {
+    const j = await run("convert", ["sample.wav"], { trimStart: 0.2, trimEnd: 1.2, fadeIn: 0.2, volume: 3 }, "mp3");
+    expect(j.error_message ?? "").toBe("");
+    expect(Math.abs(dur((await outputFile(j)).path) - 1)).toBeLessThan(0.15);
+  });
+});
+
+describe("Vorschau", () => {
+  const preview = async (fixture: string) => {
+    const f = await registerInput(fixture);
+    const job = await createThumbJob(f, client());
+    return waitJob(job.id);
+  };
+  it.concurrent.each([
+    ["sample.pdf", "pages", /^p-1\.png$/],
+    ["sample.docx", "pages", /^p-1\.png$/],
+    ["sample.heic", "image", /^p-1\.webp$/],
+    ["sample.mkv", "frames", /^p-1\.jpg$/],
+    ["sample.mp3", "audio", /^peaks\.bin$/],
+    ["sample.wma", "audio", /^a\.mp3$/],
+  ])("%s", async (fixture, kind, entry) => {
+    const j = await preview(fixture);
+    expect(j.error_message ?? "").toBe("");
+    expect((j.result_info as { kind: string }).kind).toBe(kind);
+    const out = await outputFile(j);
+    expect((await listZip(out.path)).map((e) => e.name).some((n) => entry.test(n))).toBe(true);
+  });
+  it("lehnt Formate ohne Vorschau ab", async () => {
+    const f = await registerInput("sample.svg");
+    await expect(createThumbJob(f, client())).rejects.toThrow();
   });
 });

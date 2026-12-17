@@ -23,9 +23,10 @@ import { JobError, makeTmp, type InputFile, type JobContext, type ProcessResult 
 import { makePreview } from "./preview";
 import { runCleanup } from "./cleanup";
 import { convertImage, imagesToPdf, svgToPdf } from "./processors/image";
-import { convertAudio, convertVideo, videoFrames, videoToGif } from "./processors/media";
+import { convertAudio, convertVideo, joinAudio, videoFrames, videoToGif } from "./processors/media";
 import { convertMarkdown, convertOffice, loTemplate, slidesToImages } from "./processors/office";
-import { ocr, pdfEdit, pdfMerge, pdfSplit, pdfThumbs, pdfToImages, pdfToOffice, pdfToText } from "./processors/pdf";
+import { ocr, pdfEdit, pdfMerge, pdfSplit, pdfToImages, pdfToOffice, pdfToText } from "./processors/pdf";
+import { filePreview } from "./processors/filepreview";
 import { compress } from "./processors/compress";
 import { download } from "./processors/link";
 
@@ -48,48 +49,51 @@ function log(...a: unknown[]) {
 // Dispatch
 // ---------------------------------------------------------------------------
 
+async function runConversion(ctx: JobContext, target: FormatId): Promise<ProcessResult> {
+  const src = ctx.inputs[0].format;
+  const conv = getConversion(src, target!);
+  if (!conv) throw new JobError("unsupported_conversion", "Diese Umwandlung wird nicht unterstützt.");
+  switch (conv.pipeline) {
+    case "image.raster":
+    case "image.svg-raster":
+      return convertImage(ctx, target!);
+    case "image.svg-pdf":
+      return svgToPdf(ctx);
+    case "image.pdf":
+      return imagesToPdf(ctx, ctx.inputs);
+    case "audio.ffmpeg":
+      return convertAudio(ctx, target!);
+    case "video.audio":
+      return convertAudio(ctx, target!, { fromVideo: true });
+    case "video.ffmpeg":
+      return convertVideo(ctx, target!);
+    case "video.gif":
+      return videoToGif(ctx);
+    case "video.frames":
+      return videoFrames(ctx, target as "jpg" | "png");
+    case "doc.office":
+    case "doc.sheet-csv":
+      return convertOffice(ctx, target!);
+    case "doc.pandoc":
+      return convertMarkdown(ctx, target!);
+    case "doc.slides-images":
+      return slidesToImages(ctx, target as "png" | "jpg");
+    case "pdf.images":
+      return pdfToImages(ctx, target as "png" | "jpg" | "tiff");
+    case "pdf.text":
+      return pdfToText(ctx);
+    case "pdf.office":
+      return pdfToOffice(ctx, target as "docx" | "odt" | "rtf");
+  }
+  throw new JobError("unsupported", "Unbekannte Pipeline.");
+}
+
 async function dispatch(ctx: JobContext): Promise<ProcessResult> {
   const j = ctx.job;
   const target = j.target_format as FormatId | null;
   switch (j.tool) {
-    case "convert": {
-      const src = ctx.inputs[0].format;
-      const conv = getConversion(src, target!);
-      if (!conv) throw new JobError("unsupported_conversion", "Diese Umwandlung wird nicht unterstützt.");
-      switch (conv.pipeline) {
-        case "image.raster":
-        case "image.svg-raster":
-          return convertImage(ctx, target!);
-        case "image.svg-pdf":
-          return svgToPdf(ctx);
-        case "image.pdf":
-          return imagesToPdf(ctx, ctx.inputs);
-        case "audio.ffmpeg":
-          return convertAudio(ctx, target!);
-        case "video.audio":
-          return convertAudio(ctx, target!, { fromVideo: true });
-        case "video.ffmpeg":
-          return convertVideo(ctx, target!);
-        case "video.gif":
-          return videoToGif(ctx);
-        case "video.frames":
-          return videoFrames(ctx, target as "jpg" | "png");
-        case "doc.office":
-        case "doc.sheet-csv":
-          return convertOffice(ctx, target!);
-        case "doc.pandoc":
-          return convertMarkdown(ctx, target!);
-        case "doc.slides-images":
-          return slidesToImages(ctx, target as "png" | "jpg");
-        case "pdf.images":
-          return pdfToImages(ctx, target as "png" | "jpg" | "tiff");
-        case "pdf.text":
-          return pdfToText(ctx);
-        case "pdf.office":
-          return pdfToOffice(ctx, target as "docx" | "odt" | "rtf");
-      }
-      throw new JobError("unsupported", "Unbekannte Pipeline.");
-    }
+    case "convert":
+      return runConversion(ctx, target!);
     case "compress":
       return compress(ctx);
     case "images_to_pdf":
@@ -103,7 +107,9 @@ async function dispatch(ctx: JobContext): Promise<ProcessResult> {
     case "pdf_ocr":
       return ocr(ctx);
     case "pdf_thumbs":
-      return pdfThumbs(ctx);
+      return filePreview(ctx, runConversion);
+    case "audio_join":
+      return joinAudio(ctx, target!);
     case "link_download":
       return linkDownload(ctx);
   }

@@ -30,7 +30,7 @@ test("Bilder zu PDF mit Reihenfolge", async ({ page }) => {
   await page.goto("/werkzeug/bilder-zu-pdf");
   await page.locator('input[type="file"]').setInputFiles([path.join(FIX, "sample.jpg"), path.join(FIX, "sample.png"), path.join(FIX, "sample.webp")]);
   await expect(page.getByText(/· hochgeladen/)).toHaveCount(3, { timeout: 30_000 });
-  await page.getByRole("button", { name: "sample.webp nach oben" }).click();
+  await page.getByRole("button", { name: "sample.webp nach vorne" }).click();
   const order = await page.locator("ol li").allInnerTexts();
   expect(order[1]).toContain("sample.webp");
   await page.getByRole("button", { name: "PDF erstellen" }).click();

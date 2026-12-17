@@ -21,16 +21,22 @@ export default async function CategoryPage({ params }: { params: Promise<{ cat: 
   const formatCat = c === "document" ? "document" : c;
   const formats = Object.values(FORMATS).filter((f) => f.category === formatCat);
   return (
-    <div className="mx-auto max-w-6xl px-4 pb-16 pt-10 sm:px-6">
-      <div className="flex items-center gap-3">
-        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-soft text-accent-fg">
+    <div className="relative isolate">
+      <div aria-hidden className="hero-veil absolute inset-x-0 top-0 -z-20 h-72" />
+      <div aria-hidden className="tech-grid absolute inset-x-0 top-0 -z-10 h-72 opacity-60" />
+    <div className="mx-auto max-w-6xl px-4 pb-16 pt-12 sm:px-6">
+      <div className="reveal flex items-center gap-4">
+        <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-accent/40 bg-accent-soft text-accent-fg">
           <CategoryIcon category={c} />
         </span>
-        <h1 className="text-2xl font-semibold tracking-tight">{CATEGORY_LABELS[c]}</h1>
+        <div>
+          <p className="eyebrow">Kategorie</p>
+          <h1 className="heading-lg mt-1">{CATEGORY_LABELS[c]}</h1>
+        </div>
       </div>
       <ul className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {tools.map((t) => (
-          <li key={t.slug}>
+          <li key={t.slug} data-reveal>
             <ToolCard t={t} />
           </li>
         ))}
@@ -40,7 +46,7 @@ export default async function CategoryPage({ params }: { params: Promise<{ cat: 
           <h2 id="formate" className="mb-3 text-base font-semibold">
             Unterstützte Formate
           </h2>
-          <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+          <div className="card overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="text-xs uppercase text-muted">
                 <tr>
@@ -63,6 +69,7 @@ export default async function CategoryPage({ params }: { params: Promise<{ cat: 
           </div>
         </section>
       )}
+    </div>
     </div>
   );
 }

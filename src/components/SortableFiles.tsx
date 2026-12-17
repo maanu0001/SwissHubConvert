@@ -1,12 +1,12 @@
 "use client";
 import { DndContext, KeyboardSensor, PointerSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
-import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowDown, ArrowUp, GripVertical } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, GripVertical } from "lucide-react";
 import { useState } from "react";
 
 /** Reorderable list: drag-and-drop (mouse, touch, keyboard via space + arrows) plus up/down buttons. */
-export function SortableFiles({ items, onReorder, render }: { items: { key: string; label: string }[]; onReorder: (keys: string[]) => void; render: (key: string) => React.ReactNode }) {
+export function SortableFiles({ items, onReorder, render, grid = false }: { items: { key: string; label: string }[]; onReorder: (keys: string[]) => void; render: (key: string) => React.ReactNode; grid?: boolean }) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 6 } }),
@@ -32,10 +32,10 @@ export function SortableFiles({ items, onReorder, render }: { items: { key: stri
         onDragEnd: ({ over }) => (over ? `Abgelegt an Position ${keys.indexOf(String(over.id)) + 1}.` : "Abgebrochen."),
         onDragCancel: () => "Verschieben abgebrochen.",
       }, screenReaderInstructions: { draggable: "Leertaste drücken zum Aufnehmen, Pfeiltasten zum Verschieben, Leertaste zum Ablegen, Escape zum Abbrechen." } }}>
-        <SortableContext items={keys} strategy={verticalListSortingStrategy}>
-          <ol className="space-y-2">
+        <SortableContext items={keys} strategy={grid ? rectSortingStrategy : verticalListSortingStrategy}>
+          <ol className={grid ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-3" : "space-y-2"}>
             {items.map((it, idx) => (
-              <SortableRow key={it.key} id={it.key} index={idx} label={it.label} onUp={() => move(idx, idx - 1)} onDown={() => move(idx, idx + 1)} last={idx === items.length - 1}>
+              <SortableRow key={it.key} id={it.key} index={idx} label={it.label} grid={grid} onUp={() => move(idx, idx - 1)} onDown={() => move(idx, idx + 1)} last={idx === items.length - 1}>
                 {render(it.key)}
               </SortableRow>
             ))}
@@ -49,27 +49,30 @@ export function SortableFiles({ items, onReorder, render }: { items: { key: stri
   );
 }
 
-function SortableRow({ id, index, label, onUp, onDown, last, children }: { id: string; index: number; label: string; onUp: () => void; onDown: () => void; last: boolean; children: React.ReactNode }) {
+function SortableRow({ id, index, label, onUp, onDown, last, children, grid }: { id: string; index: number; label: string; onUp: () => void; onDown: () => void; last: boolean; children: React.ReactNode; grid: boolean }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const Prev = grid ? ArrowLeft : ArrowUp;
+  const Next = grid ? ArrowRight : ArrowDown;
   return (
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`flex items-start gap-2 rounded-xl border border-line bg-surface p-3 ${isDragging ? "z-10 shadow-lg" : ""}`}
+      className={`pop-in flex gap-2 rounded-xl border bg-surface p-3 ${grid ? "flex-col" : "items-start"} ${isDragging ? "z-10 border-accent-bright shadow-[var(--shadow-lift)]" : "border-line"}`}
     >
-      <button type="button" className="mt-1 cursor-grab touch-none rounded p-1 text-muted hover:bg-surface-2 active:cursor-grabbing" aria-label={`${label} verschieben (Position ${index + 1})`} {...attributes} {...listeners}>
-        <GripVertical className="h-4 w-4" aria-hidden />
-      </button>
-      <span className="mt-1.5 w-6 shrink-0 text-center text-xs font-medium text-muted">{index + 1}</span>
-      <div className="min-w-0 flex-1">{children}</div>
-      <div className="flex flex-col">
-        <button type="button" className="rounded p-1 text-muted hover:bg-surface-2 disabled:opacity-30" onClick={onUp} disabled={index === 0} aria-label={`${label} nach oben`}>
-          <ArrowUp className="h-4 w-4" aria-hidden />
+      <div className={`flex items-center gap-1 ${grid ? "" : "flex-col"}`}>
+        <button type="button" className="cursor-grab touch-none rounded p-1 text-muted hover:bg-surface-2 active:cursor-grabbing" aria-label={`${label} verschieben (Position ${index + 1})`} {...attributes} {...listeners}>
+          <GripVertical className="h-4 w-4" aria-hidden />
         </button>
-        <button type="button" className="rounded p-1 text-muted hover:bg-surface-2 disabled:opacity-30" onClick={onDown} disabled={last} aria-label={`${label} nach unten`}>
-          <ArrowDown className="h-4 w-4" aria-hidden />
+        <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-accent-soft px-1.5 font-mono text-xs font-bold text-accent-fg">{index + 1}</span>
+        {grid && <span className="flex-1" />}
+        <button type="button" className="rounded p-1 text-muted hover:bg-surface-2 disabled:opacity-30" onClick={onUp} disabled={index === 0} aria-label={`${label} nach vorne`}>
+          <Prev className="h-4 w-4" aria-hidden />
+        </button>
+        <button type="button" className="rounded p-1 text-muted hover:bg-surface-2 disabled:opacity-30" onClick={onDown} disabled={last} aria-label={`${label} nach hinten`}>
+          <Next className="h-4 w-4" aria-hidden />
         </button>
       </div>
+      <div className="min-w-0 flex-1">{children}</div>
     </li>
   );
 }

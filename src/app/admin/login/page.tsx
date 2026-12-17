@@ -13,10 +13,10 @@ export default async function LoginPage() {
   return (
     <div className="mx-auto max-w-sm px-4 py-16">
       <div className="mb-6 flex items-center gap-3">
-        <LogoMark className="h-9 w-9" />
+        <LogoMark size={30} />
         <h1 className="text-xl font-semibold">Admin-Bereich</h1>
       </div>
-      <div className="rounded-2xl border border-line bg-surface p-6">
+      <div className="card-tech rounded-2xl p-6">
         <LoginForm />
       </div>
     </div>

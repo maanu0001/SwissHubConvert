@@ -1,7 +1,7 @@
 import { query, queryOne, tx } from "./db";
 import {
   categoryOf, FORMATS, getCompression, getConversion, isAvailable, JOB_TOOL_REQUIRES, OCR_INPUTS,
-  type Category, type ExternalTool, type FormatId, type JobTool, type ToolAvailability, IMAGE_FORMATS, linkSourceFor,
+  type Category, type ExternalTool, type FormatId, type JobTool, type ToolAvailability, IMAGE_FORMATS, AUDIO_FORMATS, linkSourceFor,
 } from "./capabilities";
 import { parseOptions, type JobOptions } from "./options";
 import { UserError } from "./errors";
@@ -232,13 +232,31 @@ export async function validateJob(req: JobRequest): Promise<ValidatedJob> {
     }
     case "pdf_split":
     case "pdf_edit": {
-      const f = one();
-      if (f.format !== "pdf") throw new UserError("bad_input", "Bitte eine PDF-Datei auswählen.");
-      if (tool === "pdf_split" && options.splitMode === "ranges" && !options.ranges?.trim()) throw new UserError("bad_options", "Bitte Seitenbereiche angeben.");
-      if (tool === "pdf_edit" && !options.pageOps?.length) throw new UserError("bad_options", "Bitte mindestens eine Seite behalten.");
+      if (tool === "pdf_edit") {
+        if (inputs.length < 1 || inputs.length > 20) throw new UserError("bad_input", "Bitte 1 bis 20 PDF-Dateien auswählen.");
+        for (const f of inputs) if (f.format !== "pdf") throw new UserError("bad_input", `«${f.original_name}» ist keine PDF-Datei.`);
+        if (!options.pageOps?.length) throw new UserError("bad_options", "Bitte mindestens eine Seite behalten.");
+        if (options.pageOps.some((o) => (o.file ?? 0) >= inputs.length)) throw new UserError("bad_options", "Ungültige Datei-Referenz in der Seitenliste.");
+      } else {
+        const f = one();
+        if (f.format !== "pdf") throw new UserError("bad_input", "Bitte eine PDF-Datei auswählen.");
+        if (options.splitMode === "ranges" && !options.ranges?.trim()) throw new UserError("bad_options", "Bitte Seitenbereiche angeben.");
+      }
       sourceFormat = "pdf";
       targetFormat = tool === "pdf_split" ? "zip" : "pdf";
       category = "pdf";
+      break;
+    }
+    case "audio_join": {
+      if (inputs.length < 1 || inputs.length > 50) throw new UserError("bad_input", "Bitte 1 bis 50 Audio- oder Videodateien auswählen.");
+      for (const f of inputs) {
+        const c = categoryOf(f.format!);
+        if (c !== "audio" && c !== "video") throw new UserError("bad_input", `«${f.original_name}» ist keine Audio- oder Videodatei.`);
+      }
+      if (!targetFormat || !(AUDIO_FORMATS as readonly string[]).includes(targetFormat)) throw new UserError("bad_target", "Bitte ein Audio-Zielformat wählen.");
+      if (options.clips && options.clips.length !== inputs.length) throw new UserError("bad_options", "Die Clip-Liste passt nicht zu den Dateien.");
+      sourceFormat = inputs[0].format;
+      category = "audio";
       break;
     }
     case "pdf_ocr": {
@@ -314,19 +332,26 @@ export async function createJob(req: JobRequest, client: string): Promise<Create
   return { id, token };
 }
 
-/** Internal job (page thumbnails) that does not count against user limits. */
+/** Formats for which the worker can render an input preview (pages, frames or audio proxy). */
+export function previewSupported(format: FormatId): boolean {
+  const c = FORMATS[format]?.category;
+  if (format === "svg" || format === "zip") return false;
+  return c === "image" || c === "video" || c === "audio" || c === "document" || format === "pdf";
+}
+
+/** Internal job (page thumbnails / input preview) that does not count against user limits. */
 export async function createThumbJob(input: InputRef, client: string, password?: string): Promise<CreatedJob> {
   const [f] = await loadInputs([input]);
-  if (f.format !== "pdf") throw new UserError("bad_input", "Nur für PDF-Dateien.");
-  const r = await hit(`thumbs:${client}`, 3600, 200);
+  if (!f.format || !previewSupported(f.format)) throw new UserError("bad_input", "Für dieses Format gibt es keine Vorschau.");
+  const r = await hit(`thumbs:${client}`, 3600, 600);
   if (!r.allowed) throw new UserError("rate_limited", "Zu viele Anfragen.", 429);
   const id = newId();
   const token = randomToken();
   await tx(async (c) => {
     await c.query(
       `INSERT INTO jobs (id, tool, category, source_format, target_format, input_file_ids, options, queue, status, access_hash, client_hash, input_name, input_size, priority)
-       VALUES ($1,'pdf_thumbs','pdf','pdf',NULL,$2,'{}','main','queued',$3,$4,$5,$6,10)`,
-      [id, [f.id], sha256(token), client, f.original_name, f.size_bytes],
+       VALUES ($1,'pdf_thumbs',$7,$8,NULL,$2,'{}','main','queued',$3,$4,$5,$6,10)`,
+      [id, [f.id], sha256(token), client, f.original_name, f.size_bytes, categoryOf(f.format!), f.format],
     );
     if (password) await c.query("INSERT INTO transient_secrets (job_id, ciphertext) VALUES ($1, $2)", [id, encryptSecret(password)]);
     await c.query("SELECT pg_notify('shc_jobs', 'main')");
