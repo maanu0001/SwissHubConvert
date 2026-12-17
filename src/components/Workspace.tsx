@@ -32,8 +32,6 @@ interface WorkspaceValue {
   items: Item[];
   setItems: React.Dispatch<React.SetStateAction<Item[]>>;
   aborts: React.RefObject<Map<string, () => void>>;
-  /** Set right before switching tools, so the next tool page scrolls to the files. */
-  switching: React.RefObject<boolean>;
 }
 
 const Ctx = createContext<WorkspaceValue | null>(null);
@@ -41,8 +39,7 @@ const Ctx = createContext<WorkspaceValue | null>(null);
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<Item[]>([]);
   const aborts = useRef(new Map<string, () => void>());
-  const switching = useRef(false);
-  const value = useMemo(() => ({ items, setItems, aborts, switching }), [items]);
+  const value = useMemo(() => ({ items, setItems, aborts }), [items]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

@@ -4,7 +4,7 @@
  */
 import {
   AUDIO_FORMATS, IMAGE_FORMATS, SHEET_FORMATS, SLIDE_FORMATS, TEXT_DOC_FORMATS, VIDEO_FORMATS,
-  type Category, type FormatId, type JobTool, COMPRESSIONS, OCR_INPUTS,
+  type Category, type FormatId, type JobTool, COMPRESSIONS, OCR_INPUTS, INPUT_FORMATS,
 } from "./capabilities";
 
 export interface ToolDef {
@@ -85,6 +85,29 @@ export const TOOLS: ToolDef[] = [
 
 export function toolBySlug(slug: string): ToolDef | undefined {
   return TOOLS.find((t) => t.slug === slug);
+}
+
+/** The home page converter: every input format, every target. */
+export const UNIVERSAL_TOOL: ToolDef = {
+  slug: "universal",
+  title: "Datei umwandeln",
+  short: "Umwandeln",
+  description: "Bilder, Audio, Video, Dokumente und PDF in ein anderes Format umwandeln.",
+  category: "document",
+  tool: "convert",
+  sources: INPUT_FORMATS,
+  keywords: [],
+};
+
+/**
+ * Which tool a URL shows. Switching tools only rewrites the URL (no page load), so the active tool
+ * is derived from the path: "/" is the universal converter, "/werkzeug/<slug>" a tool.
+ */
+export function toolFromPath(pathname: string | null): { tool: ToolDef; universal: boolean } | null {
+  if (pathname === "/") return { tool: UNIVERSAL_TOOL, universal: true };
+  const m = pathname?.match(/^\/werkzeug\/([^/]+)\/?$/);
+  const t = m ? toolBySlug(decodeURIComponent(m[1])) : undefined;
+  return t && t.tool !== "link_download" ? { tool: t, universal: false } : null;
 }
 
 export const CATEGORY_ORDER: Category[] = ["image", "audio", "video", "document", "pdf", "link"];

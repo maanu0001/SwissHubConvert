@@ -3,19 +3,7 @@ import { Converter } from "@/components/Converter";
 import { ToolGrid } from "@/components/ToolGrid";
 import { CategoryIcon } from "@/components/ToolIcon";
 import { LogoMark } from "@/components/Logo";
-import { INPUT_FORMATS } from "@/lib/capabilities";
-import { TOOLS, type ToolDef } from "@/lib/tools";
-
-const UNIVERSAL: ToolDef = {
-  slug: "universal",
-  title: "Datei umwandeln",
-  short: "Umwandeln",
-  description: "",
-  category: "document",
-  tool: "convert",
-  sources: INPUT_FORMATS,
-  keywords: [],
-};
+import { TOOLS, UNIVERSAL_TOOL } from "@/lib/tools";
 
 export default function Home() {
   const quick = TOOLS.filter((t) => t.quick);
@@ -42,7 +30,7 @@ export default function Home() {
             </p>
           </div>
           <div className="reveal mx-auto mt-10 max-w-4xl" style={{ ["--d" as string]: "300ms" }}>
-            <Converter tool={UNIVERSAL} universal />
+            <Converter tool={UNIVERSAL_TOOL} universal />
           </div>
         </div>
       </section>

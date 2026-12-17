@@ -57,3 +57,23 @@ test("Passwortgeschützte PDF verlangt Passwort und klappt danach", async ({ pag
   await page.getByRole("button", { name: "Erneut versuchen" }).click();
   await expect(page.getByRole("link", { name: "Herunterladen", exact: true })).toBeVisible({ timeout: 60_000 });
 });
+
+test("Werkzeug wechseln behält die Dateien und lädt die Seite nicht neu", async ({ page }) => {
+  await page.goto("/");
+  await page.locator('input[type="file"]').setInputFiles([path.join(FIX, "sample.mp3"), path.join(FIX, "sample.pdf")]);
+  await expect(page.getByText(/· hochgeladen/)).toHaveCount(2, { timeout: 30_000 });
+  await page.evaluate(() => ((window as unknown as { __same: number }).__same = 1));
+  let rsc = 0;
+  page.on("request", (r) => {
+    if (r.headers()["rsc"]) rsc++;
+  });
+  await page.getByRole("button", { name: "PDF verkleinern" }).click();
+  await expect(page).toHaveURL(/\/werkzeug\/pdf-komprimieren$/);
+  await expect(page.getByText(/Hier nicht verwendbar: sample\.mp3/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Komprimieren" })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByText(/· hochgeladen/)).toHaveCount(2);
+  expect(await page.evaluate(() => (window as unknown as { __same?: number }).__same)).toBe(1);
+  expect(rsc).toBe(0);
+});

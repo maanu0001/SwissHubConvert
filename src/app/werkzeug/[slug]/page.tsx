@@ -1,12 +1,11 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronLeft } from "lucide-react";
+import { ForPageTool, ToolHeader } from "@/components/ToolHeader";
 import { Converter } from "@/components/Converter";
 import { LinkDownloader } from "@/components/LinkDownloader";
 import { ToolCard } from "@/components/ToolGrid";
-import { CATEGORY_LABELS, getCompression } from "@/lib/capabilities";
-import { categorySlug, TOOLS, toolBySlug } from "@/lib/tools";
+import { getCompression } from "@/lib/capabilities";
+import { TOOLS, toolBySlug } from "@/lib/tools";
 
 export function generateStaticParams() {
   return TOOLS.map((t) => ({ slug: t.slug }));
@@ -27,14 +26,10 @@ export default async function ToolPage({ params }: { params: Promise<{ slug: str
       <div aria-hidden className="hero-veil absolute inset-x-0 top-0 -z-20 h-80" />
       <div aria-hidden className="tech-grid absolute inset-x-0 top-0 -z-10 h-80 opacity-60" />
     <div className="mx-auto max-w-5xl px-4 pb-16 pt-8 sm:px-6">
-      <Link href={`/kategorie/${categorySlug(tool.category)}`} className="reveal group inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-fg">
-        <ChevronLeft className="h-4 w-4 transition-transform group-hover:-translate-x-0.5" aria-hidden /> {CATEGORY_LABELS[tool.category]}
-      </Link>
-      <p className="eyebrow reveal mt-5" style={{ ["--d" as string]: "60ms" }}>Werkzeug</p>
-      <h1 className="heading-lg reveal mt-2" style={{ ["--d" as string]: "100ms" }}>{tool.title}</h1>
-      <p className="reveal mt-3 max-w-2xl text-muted" style={{ ["--d" as string]: "160ms" }}>{tool.description}</p>
+      <ToolHeader slug={tool.slug} />
       <div className="reveal mt-8" style={{ ["--d" as string]: "220ms" }}>{tool.tool === "link_download" ? <LinkDownloader /> : <Converter tool={tool} />}</div>
 
+      <ForPageTool slug={tool.slug}>
       {compressInfo.length > 0 && (
         <details className="card mt-8">
           <summary className="cursor-pointer px-4 py-3 text-sm font-medium">So wird komprimiert</summary>
@@ -64,6 +59,7 @@ export default async function ToolPage({ params }: { params: Promise<{ slug: str
           </ul>
         </section>
       )}
+      </ForPageTool>
     </div>
     </div>
   );

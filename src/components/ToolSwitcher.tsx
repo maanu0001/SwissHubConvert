@@ -1,14 +1,13 @@
 "use client";
 /**
  * "What do you want to do with your files?" – every tool that can use the uploaded files, one
- * click away. Switching keeps the files (workspace), nothing is uploaded again.
+ * click away. Switching stays on the same page: only the URL changes (native history, which the
+ * Next router follows), so the files, previews and scroll position stay exactly where they are.
  */
-import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { ArrowLeftRight, ChevronDown, Combine, FileImage, Files, Minimize2, ScanText, Scissors, Split, Wand2, type LucideIcon } from "lucide-react";
 import type { FormatId } from "@/lib/capabilities";
-import { TOOLS, type ToolDef } from "@/lib/tools";
-import { useWorkspace } from "./Workspace";
+import { TOOLS, UNIVERSAL_TOOL, type ToolDef } from "@/lib/tools";
 
 const HOME = { slug: "", short: "Umwandeln (alle Formate)", tool: "convert" } as const;
 
@@ -25,8 +24,6 @@ function iconFor(t: Pick<ToolDef, "tool" | "focus">): LucideIcon {
 }
 
 export function ToolSwitcher({ formats, current }: { formats: FormatId[]; current: string }) {
-  const router = useRouter();
-  const { switching } = useWorkspace();
   const [open, setOpen] = useState(false);
   const tools = useMemo(() => {
     const fits = TOOLS.filter((t) => t.tool !== "link_download" && formats.some((f) => t.sources.includes(f))).map((t) => ({
@@ -40,9 +37,11 @@ export function ToolSwitcher({ formats, current }: { formats: FormatId[]; curren
   if (!formats.length) return null;
   const go = (slug: string) => {
     if (slug === current) return;
-    switching.current = true;
-    router.push(slug ? `/werkzeug/${slug}` : "/", { scroll: false });
+    const t = slug ? TOOLS.find((x) => x.slug === slug) : undefined;
+    window.history.pushState(null, "", slug ? `/werkzeug/${slug}` : "/");
+    document.title = t ? `${t.title} · SwissHub Convert` : "SwissHub Convert";
   };
+  const activeTool = (current ? TOOLS.find((x) => x.slug === current) : undefined) ?? UNIVERSAL_TOOL;
   const list: { slug: string; short: string; Icon: LucideIcon }[] = [
     { slug: HOME.slug, short: HOME.short, Icon: ArrowLeftRight },
     ...tools.map((t) => ({ slug: t.slug, short: t.short, Icon: iconFor(t) })),
@@ -81,6 +80,9 @@ export function ToolSwitcher({ formats, current }: { formats: FormatId[]; curren
           </li>
         )}
       </ul>
+      <p key={activeTool.slug} className="fade-in mt-3 border-t border-line pt-3 text-sm text-muted" aria-live="polite">
+        <span className="font-semibold text-fg">{activeTool.title}:</span> {activeTool.description}
+      </p>
     </nav>
   );
 }

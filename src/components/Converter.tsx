@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileUp, Trash2, X, FileArchive, Play, ShieldCheck, SlidersHorizontal, Plus, Sparkles } from "lucide-react";
 import { conversionTargets, FORMATS, type FormatId, type ToolAvailability } from "@/lib/capabilities";
 import { parseOptions, type JobOptions } from "@/lib/options";
-import type { ToolDef } from "@/lib/tools";
+import { toolFromPath, type ToolDef } from "@/lib/tools";
+import { usePathname } from "next/navigation";
 import { ApiFailure, cancelJob, checkUpload, createJob, deleteUpload, fetchConfig, formatBytes, retryJob, uploadFile, zipUrl, type PublicConfig, type UploadResult } from "@/lib/client";
 import { Badge, Button, ButtonLink, Notice, ProgressBar, inputClass } from "./ui";
 import { OptionsPanel, CompressPresets } from "./OptionsPanel";
@@ -28,8 +29,12 @@ function acceptFor(tool: ToolDef): string | undefined {
   return tool.sources.flatMap((f) => FORMATS[f].extensions.map((e) => `.${e}`)).join(",");
 }
 
-export function Converter({ tool, universal = false }: { tool: ToolDef; universal?: boolean }) {
-  const { items: all, setItems, aborts, switching } = useWorkspace();
+export function Converter({ tool: pageTool, universal: pageUniversal = false }: { tool: ToolDef; universal?: boolean }) {
+  // switching tools rewrites the URL without loading a page: the active tool follows the path
+  const fromPath = toolFromPath(usePathname());
+  const tool = fromPath?.tool ?? pageTool;
+  const universal = fromPath ? fromPath.universal : pageUniversal;
+  const { items: all, setItems, aborts } = useWorkspace();
   // files the current tool cannot use stay in the workspace for other tools
   const items = useMemo(() => all.filter((i) => !i.unsupported), [all]);
   const hidden = all.filter((i) => i.unsupported);
@@ -118,11 +123,17 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool.slug]);
+  // per-tool settings start fresh when another tool is picked (the files stay)
+  const shownTool = useRef(tool.slug);
   useEffect(() => {
-    if (!switching.current) return;
-    switching.current = false;
-    root.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [switching]);
+    if (shownTool.current === tool.slug) return;
+    shownTool.current = tool.slug;
+    setOptions(tool.tool === "compress" ? { preset: "best" } : {});
+    setFormError(null);
+    setMultiJob(null);
+    setEditing(null);
+    batchId.current = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Date.now());
+  }, [tool.slug, tool.tool]);
 
   // ---------------------------------------------------------------- uploads
   const startUpload = useCallback(
