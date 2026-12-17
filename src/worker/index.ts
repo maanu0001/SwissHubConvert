@@ -23,7 +23,14 @@ import { JobError, makeTmp, type InputFile, type JobContext, type ProcessResult 
 import { makePreview } from "./preview";
 import { runCleanup } from "./cleanup";
 import { convertImage, imagesToPdf, svgToPdf } from "./processors/image";
-import { convertAudio, convertVideo, joinAudio, videoFrames, videoToGif } from "./processors/media";
+import { convertAudio, convertVideo, joinAudio, joinVideo, videoFrames, videoToGif } from "./processors/media";
+
+/** GIF and still frames take one range: the first part of a cut arrangement. */
+function firstClipAsTrim(ctx: JobContext): JobContext {
+  const c = ctx.options.clips?.[0];
+  if (!c) return ctx;
+  return { ...ctx, options: { ...ctx.options, clips: undefined, trimStart: c.start, trimEnd: c.end } };
+}
 import { convertMarkdown, convertOffice, loTemplate, slidesToImages } from "./processors/office";
 import { ocr, pdfEdit, pdfMerge, pdfSplit, pdfToImages, pdfToOffice, pdfToText } from "./processors/pdf";
 import { filePreview } from "./processors/filepreview";
@@ -53,6 +60,8 @@ async function runConversion(ctx: JobContext, target: FormatId): Promise<Process
   const src = ctx.inputs[0].format;
   const conv = getConversion(src, target!);
   if (!conv) throw new JobError("unsupported_conversion", "Diese Umwandlung wird nicht unterstützt.");
+  // cut editor arrangement (several parts, or a part moved away from the start)
+  const cut = (ctx.options.clips?.length ?? 0) > 1 || (ctx.options.clips?.[0]?.at ?? 0) > 0;
   switch (conv.pipeline) {
     case "image.raster":
     case "image.svg-raster":
@@ -62,15 +71,15 @@ async function runConversion(ctx: JobContext, target: FormatId): Promise<Process
     case "image.pdf":
       return imagesToPdf(ctx, ctx.inputs);
     case "audio.ffmpeg":
-      return convertAudio(ctx, target!);
+      return cut ? joinAudio(ctx, target!) : convertAudio(ctx, target!);
     case "video.audio":
-      return convertAudio(ctx, target!, { fromVideo: true });
+      return cut ? joinAudio(ctx, target!) : convertAudio(ctx, target!, { fromVideo: true });
     case "video.ffmpeg":
-      return convertVideo(ctx, target!);
+      return cut ? joinVideo(ctx, target!) : convertVideo(ctx, target!);
     case "video.gif":
-      return videoToGif(ctx);
+      return videoToGif(firstClipAsTrim(ctx));
     case "video.frames":
-      return videoFrames(ctx, target as "jpg" | "png");
+      return videoFrames(firstClipAsTrim(ctx), target as "jpg" | "png");
     case "doc.office":
     case "doc.sheet-csv":
       return convertOffice(ctx, target!);

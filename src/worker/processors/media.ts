@@ -180,6 +180,61 @@ function audioFilters(ctx: JobContext, length: number): string[] {
   return f;
 }
 
+/** A part of a source on the output timeline; `pre` is the input seek used to read it. */
+interface Seg {
+  src: number;
+  start: number;
+  end: number;
+  len: number;
+  pre: number;
+}
+type Piece = { kind: "clip"; seg: number } | { kind: "gap"; len: number };
+
+/**
+ * Lays out the clips of the cut editor: sorted by their position `at` (clips without one follow
+ * the previous clip), empty space becomes a gap. Overlaps are resolved by playing one after the
+ * other.
+ */
+function planClips(ctx: JobContext, probes: Probe[]): { segs: Seg[]; pieces: Piece[]; total: number } {
+  const o = ctx.options;
+  const list = o.clips?.length ? o.clips : ctx.inputs.map(() => ({}) as { start?: number; end?: number; input?: number; at?: number });
+  const withAt = list.map((c, i) => ({ c, i }));
+  if (list.some((c) => c.at !== undefined)) {
+    let edge = 0;
+    const pos = withAt.map(({ c, i }) => {
+      const p = c.at ?? edge;
+      edge = p + ((c.end ?? Infinity) - (c.start ?? 0));
+      return { c, i, p };
+    });
+    pos.sort((a, b) => a.p - b.p || a.i - b.i);
+    withAt.splice(0, withAt.length, ...pos.map(({ c, i }) => ({ c, i })));
+  }
+  const segs: Seg[] = [];
+  const pieces: Piece[] = [];
+  let edge = 0;
+  for (const { c, i } of withAt) {
+    const src = c.input ?? i;
+    const input = ctx.inputs[src];
+    if (!input) throw new JobError("bad_clips", "Ein Clip verweist auf eine Datei, die fehlt.");
+    const dur = probes[src].duration;
+    const start = Math.max(0, Math.min(c.start ?? 0, dur || (c.start ?? 0)));
+    const end = c.end !== undefined && (!dur || c.end < dur) ? c.end : dur;
+    if (!(end > start)) throw new JobError("bad_trim", `Der Zeitbereich von «${input.name}» ist leer oder liegt ausserhalb der Datei.`);
+    const gap = c.at !== undefined ? c.at - edge : 0;
+    if (gap > 0.005) {
+      pieces.push({ kind: "gap", len: gap });
+      edge += gap;
+    }
+    // input seek (-ss before -i) resets timestamps to 0, so trims work relative to `pre`
+    const pre = Math.max(0, Math.floor(start) - 5);
+    segs.push({ src, start, end, len: end - start, pre });
+    pieces.push({ kind: "clip", seg: segs.length - 1 });
+    edge += end - start;
+  }
+  if (!segs.length) throw new JobError("bad_clips", "Es wurde kein Teil ausgewählt.");
+  return { segs, pieces, total: edge };
+}
+
 /**
  * Audio editor: joins one or more clips (audio or the sound of videos) in the given order, each
  * optionally trimmed, with optional crossfade, volume, normalisation and fades.
@@ -193,23 +248,12 @@ export async function joinAudio(ctx: JobContext, target: FormatId): Promise<Proc
     if (!p.audio[0]) throw new JobError("no_audio", `«${input.name}» enthält keine Audiospur.`);
     probes.push(p);
   }
-  // segments in playback order; a source may appear several times (cut into parts)
-  const list = o.clips?.length ? o.clips : ctx.inputs.map(() => ({}) as { start?: number; end?: number; input?: number });
-  const segs = list.map((c, i) => {
-    const src = c.input ?? i;
-    const input = ctx.inputs[src];
-    if (!input) throw new JobError("bad_clips", "Ein Clip verweist auf eine Datei, die fehlt.");
-    const dur = probes[src].duration;
-    const start = Math.max(0, Math.min(c.start ?? 0, dur || (c.start ?? 0)));
-    const end = c.end !== undefined && (!dur || c.end < dur) ? c.end : dur;
-    if (!(end > start)) throw new JobError("bad_trim", `Der Zeitbereich von «${input.name}» ist leer oder liegt ausserhalb der Datei.`);
-    // input seek (-ss before -i) resets timestamps to 0, so atrim works relative to `pre`
-    const pre = Math.max(0, Math.floor(start) - 5);
-    return { src, start, end, len: end - start, pre };
-  });
-  let xf = segs.length > 1 && o.crossfade ? o.crossfade : 0;
+  const plan = planClips(ctx, probes);
+  const segs = plan.segs;
+  const gaps = plan.pieces.some((p) => p.kind === "gap");
+  let xf = segs.length > 1 && o.crossfade && !gaps ? o.crossfade : 0;
   if (xf) xf = Math.min(xf, ...segs.map((s) => s.len / 2));
-  const total = segs.reduce((a, s) => a + s.len, 0) - xf * (segs.length - 1);
+  const total = plan.total - xf * (segs.length - 1);
   const s = await getSettings();
   if (total > s.maxVideoMinutes * 4 * 60) throw new JobError("too_long", `Das Ergebnis wäre zu lang (maximal ${s.maxVideoMinutes * 4} Minuten).`);
 
@@ -218,20 +262,30 @@ export async function joinAudio(ctx: JobContext, target: FormatId): Promise<Proc
   const ch = o.channels ?? (probes.some((p) => (p.audio[0].channels ?? 2) > 1) ? 2 : 1);
   const layout = ch === 1 ? "mono" : "stereo";
   const parts: string[] = [];
-  segs.forEach((g, i) => {
+  const labels: string[] = [];
+  plan.pieces.forEach((pc, k) => {
+    if (pc.kind === "gap") {
+      // empty space on the timeline: silence
+      parts.push(`anullsrc=r=${sr}:cl=${layout},atrim=duration=${pc.len.toFixed(3)},aformat=sample_fmts=fltp:channel_layouts=${layout}[g${k}]`);
+      labels.push(`g${k}`);
+      return;
+    }
+    const i = pc.seg;
+    const g = segs[i];
     // every segment reads its own decoder instance of the source (-i per segment)
     parts.push(`[${i}:${probes[g.src].audio[0].index}]atrim=start=${(g.start - g.pre).toFixed(3)}:end=${(g.end - g.pre).toFixed(3)},asetpts=PTS-STARTPTS,aresample=${sr},aformat=sample_fmts=fltp:channel_layouts=${layout}[a${i}]`);
+    labels.push(`a${i}`);
   });
   let last: string;
-  if (segs.length === 1) last = "a0";
+  if (labels.length === 1) last = labels[0];
   else if (xf > 0) {
-    last = "a0";
-    for (let i = 1; i < segs.length; i++) {
-      parts.push(`[${last}][a${i}]acrossfade=d=${xf.toFixed(3)}:c1=tri:c2=tri[x${i}]`);
+    last = labels[0];
+    for (let i = 1; i < labels.length; i++) {
+      parts.push(`[${last}][${labels[i]}]acrossfade=d=${xf.toFixed(3)}:c1=tri:c2=tri[x${i}]`);
       last = `x${i}`;
     }
   } else {
-    parts.push(`${segs.map((_, i) => `[a${i}]`).join("")}concat=n=${segs.length}:v=0:a=1[cat]`);
+    parts.push(`${labels.map((l) => `[${l}]`).join("")}concat=n=${labels.length}:v=0:a=1[cat]`);
     last = "cat";
   }
   const post = audioFilters(ctx, total);
@@ -443,6 +497,92 @@ export async function convertVideo(ctx: JobContext, target: FormatId, compress?:
   const info: Record<string, unknown> = { reencoded: !copyVideo, duration: tr.length, width: p.video.width, height: p.video.height };
   if (copyVideo) info.note = "Video ohne Neukodierung übernommen (kein Qualitätsverlust).";
   return { path: out, name: outName(input.name, target), format: target, resultInfo: info, usedCopy: copyVideo };
+}
+
+/**
+ * Video cut editor: several parts of the video (or of several videos) on one timeline, gaps as
+ * black frames with silence. Always re-encoded (frame-exact), scaled to the first video's size.
+ */
+export async function joinVideo(ctx: JobContext, target: FormatId): Promise<ProcessResult> {
+  const o = ctx.options;
+  const rule = RULES[target];
+  if (!rule) throw new JobError("unsupported", "Nicht unterstütztes Videoformat.");
+  const probes: Probe[] = [];
+  for (const input of ctx.inputs) {
+    ctx.setStage("Dateien werden analysiert");
+    const p = await probe(ctx, input.path);
+    if (!p.video) throw new JobError("no_video", `«${input.name}» enthält keine Videospur.`);
+    probes.push(p);
+  }
+  const plan = planClips(ctx, probes);
+  const s = await getSettings();
+  if (plan.total > s.maxVideoMinutes * 60) throw new JobError("too_long", `Das Ergebnis wäre zu lang (maximal ${s.maxVideoMinutes} Minuten).`);
+  const v0 = probes[plan.segs[0].src].video!;
+  const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
+  let W = even(v0.width ?? 1280);
+  let H = even(v0.height ?? 720);
+  if (o.videoHeight && H > o.videoHeight) {
+    W = even((W * o.videoHeight) / H);
+    H = o.videoHeight;
+  }
+  let fps = Math.min(60, frameRate(v0) || 30);
+  if (target === "mpeg") fps = MPEG2_RATES.reduce((b, r) => (Math.abs(r - fps) < Math.abs(b - fps) ? r : b), 25);
+  const F = fps.toFixed(5);
+  const audio = !o.mute;
+  const AR = 48000;
+  const fmt = `scale=${W}:${H}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${F},format=yuv420p`;
+  const afmt = `aresample=${AR},aformat=sample_fmts=fltp:channel_layouts=stereo`;
+  const parts: string[] = [];
+  const chain: string[] = [];
+  plan.pieces.forEach((pc, k) => {
+    if (pc.kind === "gap") {
+      const d = pc.len.toFixed(3);
+      parts.push(`color=c=black:s=${W}x${H}:r=${F}:d=${d},setsar=1,format=yuv420p[gv${k}]`);
+      chain.push(`[gv${k}]`);
+      if (audio) {
+        parts.push(`anullsrc=r=${AR}:cl=stereo,atrim=duration=${d},${afmt}[ga${k}]`);
+        chain.push(`[ga${k}]`);
+      }
+      return;
+    }
+    const i = pc.seg;
+    const g = plan.segs[i];
+    const p = probes[g.src];
+    const a = (g.start - g.pre).toFixed(3);
+    const b = (g.end - g.pre).toFixed(3);
+    parts.push(`[${i}:${p.video!.index}]trim=start=${a}:end=${b},setpts=PTS-STARTPTS,${fmt}[v${i}]`);
+    chain.push(`[v${i}]`);
+    if (audio) {
+      if (p.audio[0]) parts.push(`[${i}:${p.audio[0].index}]atrim=start=${a}:end=${b},asetpts=PTS-STARTPTS,${afmt}[a${i}]`);
+      else parts.push(`anullsrc=r=${AR}:cl=stereo,atrim=duration=${g.len.toFixed(3)},${afmt}[a${i}]`);
+      chain.push(`[a${i}]`);
+    }
+  });
+  parts.push(`${chain.join("")}concat=n=${plan.pieces.length}:v=1:a=${audio ? 1 : 0}${audio ? "[vo][ao]" : "[vo]"}`);
+
+  const out = ctx.tmp(`result.${FORMATS[target].extensions[0]}`);
+  const args: string[] = [];
+  for (const g of plan.segs) {
+    const input = ctx.inputs[g.src];
+    if (["ts", "mpeg", "avi"].includes(input.format)) args.push("-fflags", "+genpts");
+    if (g.pre > 0) args.push("-ss", String(g.pre));
+    args.push("-i", input.path);
+  }
+  args.push("-filter_complex", parts.join(";"), "-map", "[vo]");
+  if (audio) args.push("-map", "[ao]");
+  args.push(...rule.vEnc(ctx));
+  if (audio) args.push(...rule.aEnc, "-ac", "2");
+  else args.push("-an");
+  args.push("-map_metadata", "-1");
+  if (rule.faststart) args.push("-movflags", "+faststart");
+  args.push("-max_muxing_queue_size", "4096", "-f", rule.muxer, out);
+  await runFfmpeg(ctx, args, plan.total, plan.segs.length > 1 ? "Videoteile werden zusammengefügt" : "Video wird bearbeitet");
+  return {
+    path: out,
+    name: outName(ctx.inputs[0].name, target, "-bearbeitet"),
+    format: target,
+    resultInfo: { reencoded: true, duration: Math.round(plan.total * 10) / 10, width: W, height: H, clips: plan.segs.length },
+  };
 }
 
 export async function videoToGif(ctx: JobContext): Promise<ProcessResult> {

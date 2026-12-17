@@ -190,6 +190,9 @@ export async function validateJob(req: JobRequest): Promise<ValidatedJob> {
   let targetFormat: FormatId | null = req.target ?? null;
   let queue = "main";
 
+  if (options.clips && tool !== "audio_join" && options.clips.some((c) => (c.input ?? 0) >= inputs.length)) {
+    throw new UserError("bad_options", "Ein Clip verweist auf eine Datei, die fehlt.");
+  }
   switch (tool) {
     case "convert": {
       const f = one();

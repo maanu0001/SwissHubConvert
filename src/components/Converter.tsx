@@ -68,9 +68,9 @@ export function Converter({ tool: pageTool, universal: pageUniversal = false }: 
   const targetsFor = useCallback(
     (format: FormatId | undefined): FormatId[] => {
       if (!format || tool.tool !== "convert") return [];
-      return conversionTargets(format, tools, (c) => (tool.targets ? tool.targets.includes(c.to) : true) && (tool.allowSame ? true : !c.sameFormat)).map((c) => c.to);
+      return conversionTargets(format, tools, (c) => (tool.targets ? tool.targets.includes(c.to) : true) && (tool.allowSame || universal ? true : !c.sameFormat)).map((c) => c.to);
     },
-    [tool, tools],
+    [tool, tools, universal],
   );
 
   /** Tool-specific fields of a file: can this tool use it, and which target is preselected. */
@@ -237,9 +237,8 @@ export function Converter({ tool: pageTool, universal: pageUniversal = false }: 
     try {
       const merged = parseOptions({ ...opts, ...(it.edits ?? {}) });
       if (!merged.ok) throw new Error(merged.error);
-      // audio cut into several parts in the editor: saved via the audio editor job
-      const parts = tool.tool === "convert" && (merged.value.clips?.length ?? 0) > 1 && target && FORMATS[target].category === "audio";
-      const job = await withFresh([it], (inputs) => createJob({ tool: parts ? "audio_join" : tool.tool, inputs, target: target || undefined, options: merged.value, password: password || undefined, batchId: batchId.current }));
+      // parts from the cut editor (clips) are handled by the conversion itself
+      const job = await withFresh([it], (inputs) => createJob({ tool: tool.tool, inputs, target: target || undefined, options: merged.value, password: password || undefined, batchId: batchId.current }));
       track(job);
       update(it.key, { job, error: undefined });
     } catch (e) {
@@ -331,7 +330,12 @@ export function Converter({ tool: pageTool, universal: pageUniversal = false }: 
     return k === "audio" || k === "video";
   };
   const applyEdits = (key: string, e: JobOptions) => {
-    update(key, (it) => ({ edits: Object.fromEntries(Object.entries({ ...e }).filter(([, v]) => v !== undefined)) as JobOptions, job: it.job && ["failed", "canceled"].includes(states[it.job.id]?.status ?? "") ? undefined : it.job }));
+    const edits = Object.fromEntries(Object.entries({ ...e }).filter(([, v]) => v !== undefined)) as JobOptions;
+    update(key, (it) => ({
+      edits,
+      // edited (cut, cropped …) but no format chosen yet: keep the original format
+      ...(tool.tool === "convert" && !it.target && it.format && Object.keys(edits).length && targetsFor(it.format).includes(it.format) ? { target: it.format } : {}),
+      job: it.job && ["failed", "canceled"].includes(states[it.job.id]?.status ?? "") ? undefined : it.job }));
     setEditing(null);
     setAnnounce("Änderungen übernommen.");
   };
@@ -482,13 +486,13 @@ export function Converter({ tool: pageTool, universal: pageUniversal = false }: 
                     <div className="min-w-0 flex-1 space-y-3 p-4">
                       <UploadLine item={it} onRemove={() => removeItem(it)} />
                       {tool.tool === "convert" && it.ref && !it.error && (
-                        <TargetPicker name={it.file.name} source={it.format} targets={targets} value={it.target} disabled={locked} onChange={(t) => update(it.key, { target: t })} />
+                        <TargetPicker name={it.file.name} source={it.format} keep={!!it.edits && Object.keys(it.edits).length > 0} targets={targets} value={it.target} disabled={locked} onChange={(t) => update(it.key, { target: t })} />
                       )}
                       {(editable || (it.edits && Object.keys(it.edits).length > 0)) && (
                         <div className="flex flex-wrap items-center gap-2">
                           {editable && (
                             <button type="button" onClick={() => setEditing(it.key)} className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${tool.focus ? "btn-primary" : "btn-secondary"}`}>
-                              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden /> <span>{previewKind(it.format) === "image" ? "Zuschneiden & drehen" : "Schneiden"}</span>
+                              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden /> <span>{previewKind(it.format) === "image" ? "Zuschneiden & drehen" : "Schneiden & bearbeiten"}</span>
                             </button>
                           )}
                           {editChips(it.edits).map((c) => (
@@ -696,7 +700,7 @@ function editChips(e: JobOptions | undefined): string[] {
   if (e.rotate) out.push(`Gedreht ${e.rotate}°`);
   if (e.flip || e.flop) out.push("Gespiegelt");
   if (e.width || e.height) out.push(`Grösse ${e.width ?? "auto"}×${e.height ?? "auto"}`);
-  if (e.clips && e.clips.length > 1) out.push(`${e.clips.length} Teile`);
+  if (e.clips?.length) out.push(e.clips.length > 1 ? `${e.clips.length} Teile` : "1 Teil, verschoben");
   if (e.trimStart !== undefined || e.trimEnd !== undefined) out.push(`${fmtTime(e.trimStart ?? 0)} – ${e.trimEnd !== undefined ? fmtTime(e.trimEnd) : "Ende"}`);
   if (e.fadeIn || e.fadeOut) out.push("Blenden");
   if (e.volume) out.push(`${e.volume > 0 ? "+" : ""}${e.volume} dB`);
@@ -708,9 +712,11 @@ function editChips(e: JobOptions | undefined): string[] {
 /** Most-used targets first, shown as big buttons; everything else in a "more" menu. */
 const POPULAR: FormatId[] = ["jpg", "png", "pdf", "mp3", "mp4", "docx", "webp", "wav", "m4a", "gif", "xlsx", "txt"];
 
-function TargetPicker({ name, source, targets, value, disabled, onChange }: { name: string; source?: FormatId; targets: FormatId[]; value?: FormatId | ""; disabled: boolean; onChange: (t: FormatId) => void }) {
+function TargetPicker({ name, source, keep, targets, value, disabled, onChange }: { name: string; source?: FormatId; keep?: boolean; targets: FormatId[]; value?: FormatId | ""; disabled: boolean; onChange: (t: FormatId) => void }) {
   if (!targets.length) return null;
-  const quick = POPULAR.filter((f) => targets.includes(f) && f !== source).slice(0, 4);
+  // after editing, saving in the same format is the obvious choice: offer it first
+  const same = keep && source && targets.includes(source) ? [source] : [];
+  const quick = [...same, ...POPULAR.filter((f) => targets.includes(f) && f !== source)].slice(0, 4);
   const rest = targets.filter((t) => !quick.includes(t));
   const restSelected = !!value && rest.includes(value);
   return (

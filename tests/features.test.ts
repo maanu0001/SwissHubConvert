@@ -400,6 +400,35 @@ describe("Audio-Editor", () => {
     expect(out.row.original_name).toMatch(/-zusammengefuegt\.mp3$/);
     expect(Math.abs(dur(out.path) - 2)).toBeLessThan(0.15);
   });
+  it("frei platzierte Teile: Lücken werden still", async () => {
+    // part 2 placed first, part 1 after a 0.5 s gap
+    const j = await run("convert", ["sample.wav"], { clips: [{ input: 0, start: 1, end: 1.5, at: 0 }, { input: 0, start: 0, end: 1, at: 1 }] }, "mp3");
+    expect(j.error_message ?? "").toBe("");
+    expect(Math.abs(dur((await outputFile(j)).path) - 2)).toBeLessThan(0.15);
+  });
+  it("Video in Teile schneiden, umstellen und mit Lücke zusammensetzen", async () => {
+    const j = await run("convert", ["sample.mp4"], { clips: [{ input: 0, start: 1, end: 1.5, at: 0 }, { input: 0, start: 0, end: 0.5, at: 1 }] }, "mp4");
+    expect(j.error_message ?? "").toBe("");
+    const out = await outputFile(j);
+    expect(out.row.original_name).toMatch(/-bearbeitet\.mp4$/);
+    expect(Math.abs(dur(out.path) - 1.5)).toBeLessThan(0.2);
+    const streams = execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", out.path]).toString();
+    expect(streams).toMatch(/video/);
+    expect((j.result_info as Record<string, unknown>).clips).toBe(2);
+  });
+  it("Video-Teile ohne Ton und als WebM", async () => {
+    const j = await run("convert", ["sample.mp4"], { clips: [{ input: 0, start: 0, end: 0.5 }, { input: 0, start: 0, end: 0.5 }], mute: true }, "webm");
+    expect(j.error_message ?? "").toBe("");
+    const out = await outputFile(j);
+    const streams = execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", out.path]).toString();
+    expect(streams).not.toMatch(/audio/);
+    expect(Math.abs(dur(out.path) - 1)).toBeLessThan(0.2);
+  });
+  it("Ton aus geschnittenem Video", async () => {
+    const j = await run("convert", ["sample.mp4"], { clips: [{ input: 0, start: 0.5, end: 1 }, { input: 0, start: 0, end: 0.5, at: 1 }] }, "mp3");
+    expect(j.error_message ?? "").toBe("");
+    expect(Math.abs(dur((await outputFile(j)).path) - 1.5)).toBeLessThan(0.2);
+  });
   it("Clip mit fehlender Datei wird abgelehnt", async () => {
     const a = await registerInput("sample.mp3");
     await expect(createJob({ tool: "audio_join", inputs: [a], options: { clips: [{ input: 1 }] }, target: "mp3" as never }, client())).rejects.toThrow();

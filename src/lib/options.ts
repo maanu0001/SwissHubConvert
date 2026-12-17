@@ -50,9 +50,10 @@ export const jobOptionsSchema = z
     fadeOut: z.number().min(0).max(60).optional(),
     volume: z.number().min(-30).max(30).optional(), // gain in dB
     normalize: z.boolean().optional(),
-    // audio join: one clip per input (same order), each optionally trimmed
-    // audio_join: segments in playback order; `input` = index of the source file (default: clip index)
-    clips: z.array(z.object({ start: seconds.optional(), end: seconds.optional(), input: z.number().int().min(0).max(49).optional() }).strict()).max(100).optional(),
+    // cut editor (audio_join, video with several parts): segments in playback order; `input` =
+    // index of the source file (default: clip index), `at` = position on the output timeline
+    // (space before it stays silent/black; without `at` the clips follow each other)
+    clips: z.array(z.object({ start: seconds.optional(), end: seconds.optional(), input: z.number().int().min(0).max(49).optional(), at: seconds.optional() }).strict()).max(100).optional(),
     crossfade: z.number().min(0).max(10).optional(),
     // video
     videoHeight: z.union([z.literal(2160), z.literal(1440), z.literal(1080), z.literal(720), z.literal(480), z.literal(360), z.literal(240)]).optional(),
