@@ -4,7 +4,7 @@ import { FileUp, Trash2, X, FileArchive, Play, ShieldCheck, SlidersHorizontal, P
 import { conversionTargets, FORMATS, type FormatId, type ToolAvailability } from "@/lib/capabilities";
 import { parseOptions, type JobOptions } from "@/lib/options";
 import type { ToolDef } from "@/lib/tools";
-import { ApiFailure, cancelJob, createJob, deleteUpload, fetchConfig, formatBytes, retryJob, uploadFile, zipUrl, type PublicConfig, type UploadResult } from "@/lib/client";
+import { ApiFailure, cancelJob, checkUpload, createJob, deleteUpload, fetchConfig, formatBytes, retryJob, uploadFile, zipUrl, type PublicConfig, type UploadResult } from "@/lib/client";
 import { Badge, Button, ButtonLink, Notice, ProgressBar, inputClass } from "./ui";
 import { OptionsPanel, CompressPresets } from "./OptionsPanel";
 import { JobView, statusLabel } from "./JobView";
@@ -18,21 +18,8 @@ import { AudioEditor } from "./editors/AudioEditor";
 import { VideoEditor } from "./editors/VideoEditor";
 import { fmtTime } from "./editors/RangeTimeline";
 import { previewKind } from "@/lib/preview";
-
-interface Item {
-  key: string;
-  file: File;
-  upload: { state: "queued" | "uploading" | "done" | "error" | "canceled"; loaded: number; total: number; error?: string };
-  ref?: JobRef;
-  format?: FormatId;
-  note?: string | null;
-  sheets?: string[];
-  target?: FormatId | "";
-  job?: JobRef;
-  error?: string;
-  /** Per-file edits from the editor (crop, trim, fades …), merged into the job options. */
-  edits?: JobOptions;
-}
+import { useWorkspace, type Item } from "./Workspace";
+import { ToolSwitcher } from "./ToolSwitcher";
 
 const MAX_PARALLEL_UPLOADS = 3;
 
@@ -42,7 +29,11 @@ function acceptFor(tool: ToolDef): string | undefined {
 }
 
 export function Converter({ tool, universal = false }: { tool: ToolDef; universal?: boolean }) {
-  const [items, setItems] = useState<Item[]>([]);
+  const { items: all, setItems, aborts, switching } = useWorkspace();
+  // files the current tool cannot use stay in the workspace for other tools
+  const items = useMemo(() => all.filter((i) => !i.unsupported), [all]);
+  const hidden = all.filter((i) => i.unsupported);
+  const root = useRef<HTMLDivElement>(null);
   const [options, setOptions] = useState<JobOptions>(tool.tool === "compress" ? { preset: "best" } : {});
   const [password, setPassword] = useState("");
   const [config, setConfig] = useState<PublicConfig | null>(null);
@@ -51,7 +42,6 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
   const [multiJob, setMultiJob] = useState<JobRef | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [announce, setAnnounce] = useState("");
-  const aborts = useRef(new Map<string, () => void>());
   const inputRef = useRef<HTMLInputElement>(null);
   const batchId = useRef<string>(typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Date.now()));
   const { states, track, resolve, refresh } = useJobs();
@@ -78,6 +68,62 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
     [tool, tools],
   );
 
+  /** Tool-specific fields of a file: can this tool use it, and which target is preselected. */
+  const fieldsFor = useCallback(
+    (format: FormatId): Partial<Item> => {
+      const okSource = universal || tool.sources.includes(format);
+      const targets = targetsFor(format);
+      const preferred = tool.defaultTarget && targets.includes(tool.defaultTarget) ? tool.defaultTarget : batchTarget && targets.includes(batchTarget) ? batchTarget : "";
+      return {
+        tool: tool.slug,
+        unsupported: !okSource,
+        target: tool.tool === "convert" ? preferred || (tool.allowSame && targets.includes(format) ? format : "") : "",
+        error: okSource && tool.tool === "convert" && !targets.length ? `Für ${FORMATS[format].label} gibt es in diesem Werkzeug kein Zielformat.` : undefined,
+      };
+    },
+    [batchTarget, targetsFor, tool, universal],
+  );
+
+  // switching tools: files already uploaded are taken over (their results belong to the old tool)
+  useEffect(() => {
+    setItems((list) =>
+      list.map((it) => {
+        if (!it.format || it.upload.state !== "done") return it;
+        if (it.tool !== tool.slug) return { ...it, job: undefined, ...fieldsFor(it.format) };
+        if (it.target === "" && tool.tool === "convert" && !it.job) {
+          const f = fieldsFor(it.format);
+          return f.target ? { ...it, target: f.target } : it;
+        }
+        return it;
+      }),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tool.slug, tools]);
+  // originals may have been deleted after a download: re-upload them before this tool uses them
+  const [verified, setVerified] = useState(false);
+  const allRef = useRef(all);
+  allRef.current = all;
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      for (const it of allRef.current) {
+        if (!it.ref || it.upload.state !== "done") continue;
+        const ok = await checkUpload(it.ref).then((r) => r.available).catch(() => true);
+        if (!ok && live) await reupload(it).catch(() => update(it.key, { upload: { ...it.upload, state: "error", error: "Die Datei konnte nicht erneut hochgeladen werden." } }));
+      }
+      if (live) setVerified(true);
+    })();
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tool.slug]);
+  useEffect(() => {
+    if (!switching.current) return;
+    switching.current = false;
+    root.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [switching]);
+
   // ---------------------------------------------------------------- uploads
   const startUpload = useCallback(
     (item: Item) => {
@@ -86,21 +132,13 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
       aborts.current.set(item.key, abort);
       promise
         .then((r: UploadResult) => {
-          const okSource = universal || tool.sources.includes(r.format);
-          const targets = targetsFor(r.format);
-          const preferred = tool.defaultTarget && targets.includes(tool.defaultTarget) ? tool.defaultTarget : batchTarget && targets.includes(batchTarget) ? batchTarget : "";
           update(item.key, {
             upload: { state: "done", loaded: item.file.size, total: item.file.size },
             ref: { id: r.id, token: r.token },
             format: r.format,
             note: r.note,
             sheets: r.meta?.sheets,
-            target: tool.tool === "convert" ? preferred || (tool.allowSame && targets.includes(r.format) ? r.format : "") : "",
-            error: okSource
-              ? tool.tool === "convert" && !targets.length
-                ? `Für ${FORMATS[r.format].label} gibt es in diesem Werkzeug kein Zielformat.`
-                : undefined
-              : `${FORMATS[r.format].label} wird von diesem Werkzeug nicht unterstützt. Erlaubt: ${tool.sources.map((f) => FORMATS[f].label).join(", ")}.`,
+            ...fieldsFor(r.format),
           });
           setAnnounce(`${item.file.name} hochgeladen, erkannt als ${FORMATS[r.format].label}.`);
         })
@@ -110,15 +148,15 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
         })
         .finally(() => aborts.current.delete(item.key));
     },
-    [batchTarget, targetsFor, tool, universal, update],
+    [fieldsFor, update, aborts],
   );
 
   // upload queue: at most N in parallel
   useEffect(() => {
-    const uploading = items.filter((i) => i.upload.state === "uploading").length;
-    const queued = items.filter((i) => i.upload.state === "queued");
+    const uploading = all.filter((i) => i.upload.state === "uploading").length;
+    const queued = all.filter((i) => i.upload.state === "queued");
     for (const it of queued.slice(0, Math.max(0, MAX_PARALLEL_UPLOADS - uploading))) startUpload(it);
-  }, [items, startUpload]);
+  }, [all, startUpload]);
 
   const addFiles = (files: FileList | File[]) => {
     setFormError(null);
@@ -156,6 +194,31 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
     return r.value;
   };
 
+  /**
+   * The server deletes originals after a download. When another tool needs one again, it is
+   * uploaded again from the browser's copy – without the user noticing.
+   */
+  const reupload = async (it: Item): Promise<JobRef> => {
+    update(it.key, { upload: { state: "uploading", loaded: 0, total: it.file.size } });
+    const { promise } = uploadFile(it.file, (loaded, total) => update(it.key, (x) => ({ upload: { ...x.upload, loaded, total } })));
+    const r = await promise;
+    const ref = { id: r.id, token: r.token };
+    update(it.key, { upload: { state: "done", loaded: it.file.size, total: it.file.size }, ref });
+    return ref;
+  };
+  const gone = (e: unknown) => e instanceof ApiFailure && (e.code === "expired" || e.code === "not_found");
+  /** Runs `fn` with the current refs; if an original was deleted meanwhile, re-uploads and retries once. */
+  const withFresh = async <T,>(list: Item[], fn: (refs: JobRef[]) => Promise<T>): Promise<T> => {
+    try {
+      return await fn(list.map((i) => i.ref!));
+    } catch (e) {
+      if (!gone(e)) throw e;
+      const refs: JobRef[] = [];
+      for (const i of list) refs.push(await reupload(i));
+      return fn(refs);
+    }
+  };
+
   const runItem = async (it: Item, opts: JobOptions) => {
     if (!it.ref || !it.format) return;
     const target = tool.tool === "convert" ? it.target : tool.tool === "pdf_ocr" ? opts.ocrOutput ?? "pdf" : undefined;
@@ -163,7 +226,9 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
     try {
       const merged = parseOptions({ ...opts, ...(it.edits ?? {}) });
       if (!merged.ok) throw new Error(merged.error);
-      const job = await createJob({ tool: tool.tool, inputs: [it.ref], target: target || undefined, options: merged.value, password: password || undefined, batchId: batchId.current });
+      // audio cut into several parts in the editor: saved via the audio editor job
+      const parts = tool.tool === "convert" && (merged.value.clips?.length ?? 0) > 1 && target && FORMATS[target].category === "audio";
+      const job = await withFresh([it], (inputs) => createJob({ tool: parts ? "audio_join" : tool.tool, inputs, target: target || undefined, options: merged.value, password: password || undefined, batchId: batchId.current }));
       track(job);
       update(it.key, { job, error: undefined });
     } catch (e) {
@@ -182,7 +247,7 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
         return;
       }
       try {
-        const job = await createJob({ tool: tool.tool, inputs: ready.map((i) => i.ref!), options: opts, password: password || undefined, batchId: batchId.current });
+        const job = await withFresh(ready, (inputs) => createJob({ tool: tool.tool, inputs, options: opts, password: password || undefined, batchId: batchId.current }));
         track(job);
         setMultiJob(job);
       } catch (e) {
@@ -212,6 +277,7 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
 
   // ---------------------------------------------------------------- derived
   const doneUploads = items.filter((i) => i.ref && !i.error);
+  const allFormats = Array.from(new Set(all.map((i) => i.format).filter(Boolean) as FormatId[]));
   const formats = Array.from(new Set(doneUploads.map((i) => i.format!).filter(Boolean)));
   const commonTargets = useMemo(() => {
     if (tool.tool !== "convert" || !formats.length) return [] as FormatId[];
@@ -263,7 +329,7 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
   const compact = items.length > 0;
 
   return (
-    <div className="space-y-5">
+    <div ref={root} className="scroll-mt-24 space-y-5">
       {config?.maintenanceMessage && <Notice tone="warn">{config.maintenanceMessage}</Notice>}
       {config?.busy && <Notice tone="warn">Der Dienst ist momentan stark ausgelastet. Neue Aufträge werden eventuell abgelehnt.</Notice>}
 
@@ -334,6 +400,18 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
         {announce}
       </div>
 
+      {all.some((i) => i.format) && <ToolSwitcher formats={allFormats} current={universal ? "" : tool.slug} />}
+      {hidden.length > 0 && (
+        <p className="text-sm text-muted">
+          Hier nicht verwendbar: {hidden.map((i) => i.file.name).join(", ")}. Die {hidden.length === 1 ? "Datei bleibt" : "Dateien bleiben"} für andere Werkzeuge erhalten.
+        </p>
+      )}
+      {!verified && items.some((i) => i.ref) && (
+        <p className="flex items-center gap-2 text-sm text-muted">
+          <span className="pulse-dot text-accent-bright" aria-hidden /> Dateien werden vorbereitet …
+        </p>
+      )}
+
       {/* Uploads in progress / failed (editors only show finished uploads) */}
       {(pageEditor || audioEditor) && items.some((i) => !i.ref || i.error) && (
         <ul className="space-y-2">
@@ -347,12 +425,12 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
       )}
 
       {/* File list */}
-      {items.length > 0 && !pageEditor && !audioEditor && (
+      {verified && items.length > 0 && !pageEditor && !audioEditor && (
         multi ? (
           <SortableFiles
             grid
             items={items.map((i) => ({ key: i.key, label: i.file.name }))}
-            onReorder={(keys) => setItems((list) => keys.map((k) => list.find((i) => i.key === k)!).filter(Boolean))}
+            onReorder={(keys) => setItems((list) => [...keys.map((k) => list.find((i) => i.key === k)!).filter(Boolean), ...list.filter((i) => !keys.includes(i.key))])}
             render={(key) => {
               const it = items.find((i) => i.key === key)!;
               return (
@@ -451,14 +529,14 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
         />
       )}
 
-      {pageEditor && pdfFiles.length > 0 && (
+      {verified && pageEditor && pdfFiles.length > 0 && (
         <PdfPageEditor files={pdfFiles} password={password} onJob={(job) => {
           track(job);
           setMultiJob(job);
         }} />
       )}
 
-      {audioEditor && clipFiles.length > 0 && (
+      {verified && audioEditor && clipFiles.length > 0 && (
         <AudioJoinEditor
           clips={clipFiles}
           extraOptions={{}}
@@ -551,7 +629,7 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
           <Button
             variant="ghost"
             onClick={async () => {
-              for (const it of items) await removeItem(it);
+              for (const it of all) await removeItem(it);
               setMultiJob(null);
             }}
           >
@@ -569,7 +647,7 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
         <Button
           variant="ghost"
           onClick={async () => {
-            for (const it of items) await removeItem(it);
+            for (const it of all) await removeItem(it);
             setMultiJob(null);
           }}
         >
@@ -607,6 +685,7 @@ function editChips(e: JobOptions | undefined): string[] {
   if (e.rotate) out.push(`Gedreht ${e.rotate}°`);
   if (e.flip || e.flop) out.push("Gespiegelt");
   if (e.width || e.height) out.push(`Grösse ${e.width ?? "auto"}×${e.height ?? "auto"}`);
+  if (e.clips && e.clips.length > 1) out.push(`${e.clips.length} Teile`);
   if (e.trimStart !== undefined || e.trimEnd !== undefined) out.push(`${fmtTime(e.trimStart ?? 0)} – ${e.trimEnd !== undefined ? fmtTime(e.trimEnd) : "Ende"}`);
   if (e.fadeIn || e.fadeOut) out.push("Blenden");
   if (e.volume) out.push(`${e.volume > 0 ? "+" : ""}${e.volume} dB`);

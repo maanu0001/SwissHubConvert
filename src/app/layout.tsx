@@ -3,6 +3,7 @@ import "./globals.css";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { Motion } from "@/components/Motion";
+import { WorkspaceProvider } from "@/components/Workspace";
 import { THEME_SCRIPT } from "@/components/ThemeToggle";
 
 export const metadata: Metadata = {
@@ -31,11 +32,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <a href="#inhalt" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-accent focus:text-white focus:px-3 focus:py-2 focus:shadow">
           Zum Inhalt springen
         </a>
-        <Header />
-        <main id="inhalt" className="flex-1">
-          {children}
-        </main>
-        <Footer />
+        <WorkspaceProvider>
+          <Header />
+          <main id="inhalt" className="flex-1">
+            {children}
+          </main>
+          <Footer />
+        </WorkspaceProvider>
         <Motion />
       </body>
     </html>

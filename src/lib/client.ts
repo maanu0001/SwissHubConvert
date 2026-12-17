@@ -100,6 +100,10 @@ export function retryJob(ref: { id: string; token: string }, password?: string) 
   return api<{ id: string; token: string }>(`/api/jobs/${ref.id}/retry`, { method: "POST", body: JSON.stringify({ token: ref.token, password }) });
 }
 
+export function checkUpload(ref: { id: string; token: string }) {
+  return api<{ available: boolean }>(`/api/files/${ref.id}?token=${encodeURIComponent(ref.token)}`);
+}
+
 export function deleteUpload(ref: { id: string; token: string }) {
   return api<{ deleted: boolean }>(`/api/files/${ref.id}?token=${encodeURIComponent(ref.token)}`, { method: "DELETE" });
 }

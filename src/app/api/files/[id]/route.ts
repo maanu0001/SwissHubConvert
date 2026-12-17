@@ -22,3 +22,16 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }
     return jsonError(e);
   }
 }
+
+/** Is the uploaded file still on the server? (Originals are deleted after a download.) */
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
+  try {
+    const { id } = await ctx.params;
+    if (!isUuid(id)) return noStore({ available: false });
+    const f = await queryOne<FileRow>("SELECT * FROM files WHERE id = $1 AND kind = 'input'", [id]);
+    if (!f || !tokenMatches(tokenFrom(req), f.access_hash)) return noStore({ available: false });
+    return noStore({ available: !f.deleted_at && f.status === "ready" && f.expires_at.getTime() > Date.now() + 15_000 });
+  } catch (e) {
+    return jsonError(e);
+  }
+}
