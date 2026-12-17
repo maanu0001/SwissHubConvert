@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Download, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { Badge, Button, Notice } from "../ui";
 
 export interface HistoryItem {
@@ -21,13 +21,9 @@ export interface HistoryItem {
   warnings: string[];
   lossy: boolean | null;
   filesDeleted: boolean;
-  inputId: string | null;
-  inputAvailable: boolean;
-  inputPreview: boolean;
-  outputId: string | null;
-  outputName: string | null;
-  outputAvailable: boolean;
-  outputPreview: boolean;
+  downloaded: boolean;
+  /** Minutes until the remaining files are deleted automatically (null: nothing stored). */
+  expiresInMin: number | null;
 }
 
 const STATUS: Record<string, { label: string; tone: "ok" | "warn" | "neutral" | "accent" }> = {
@@ -51,7 +47,7 @@ export function HistoryTable({ rows }: { rows: HistoryItem[] }) {
   });
   const del = async (mode: "files" | "entries", ids = [...sel]) => {
     if (!ids.length) return;
-    const msg = mode === "files" ? `Dateien von ${ids.length} Auftrag/Aufträgen löschen? Der Verlauf bleibt erhalten.` : `${ids.length} Auftrag/Aufträge inklusive Dateien endgültig löschen?`;
+    const msg = mode === "files" ? `Dateien von ${ids.length} Auftrag/Aufträgen sofort löschen? Der anonyme Verlaufseintrag bleibt.` : `${ids.length} Auftrag/Aufträge inklusive Dateien endgültig löschen?`;
     if (!window.confirm(msg)) return;
     setBusy(true);
     setError(null);
@@ -103,8 +99,8 @@ export function HistoryTable({ rows }: { rows: HistoryItem[] }) {
                 </td>
                 <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-muted">{r.created}</td>
                 <td className="max-w-64 px-3 py-2.5">
-                  <div className="truncate font-medium" title={r.inputName}>
-                    {r.inputName}
+                  <div className={`truncate font-medium ${r.inputName === "–" ? "italic text-subtle" : ""}`} title={r.inputName}>
+                    {r.inputName === "–" ? "anonymisiert" : r.inputName}
                   </div>
                   {r.inputCount > 1 && <div className="text-xs text-muted">+ {r.inputCount - 1} weitere</div>}
                   <div className="font-mono text-[11px] text-muted">{r.id.slice(0, 8)}</div>
@@ -126,13 +122,12 @@ export function HistoryTable({ rows }: { rows: HistoryItem[] }) {
                   {r.warnings.length > 0 && <div className="mt-1 text-xs text-warn">{r.warnings.length} Hinweis(e)</div>}
                 </td>
                 <td className="min-w-52 px-3 py-2.5">
-                  {r.filesDeleted && !r.inputAvailable && !r.outputAvailable ? (
-                    <Badge>Dateien gelöscht</Badge>
+                  {r.downloaded ? (
+                    <Badge tone="ok">Nach Download gelöscht</Badge>
+                  ) : r.expiresInMin !== null ? (
+                    <span className="text-xs text-muted">Wird in {r.expiresInMin < 90 ? `${r.expiresInMin} min` : `${Math.round(r.expiresInMin / 60)} h`} gelöscht</span>
                   ) : (
-                    <div className="flex flex-wrap items-start gap-3">
-                      <FileCell label="Original" id={r.inputId} available={r.inputAvailable} preview={r.inputPreview} />
-                      <FileCell label="Ergebnis" id={r.outputId} available={r.outputAvailable} preview={r.outputPreview} />
-                    </div>
+                    <Badge>Gelöscht</Badge>
                   )}
                 </td>
               </tr>
@@ -147,24 +142,6 @@ export function HistoryTable({ rows }: { rows: HistoryItem[] }) {
           </tbody>
         </table>
       </div>
-    </div>
-  );
-}
-
-function FileCell({ label, id, available, preview }: { label: string; id: string | null; available: boolean; preview: boolean }) {
-  if (!id) return null;
-  if (!available) return <span className="text-xs text-muted">{label}: gelöscht</span>;
-  return (
-    <div className="flex flex-col items-start gap-1">
-      {preview && (
-        <a href={`/api/admin/files/${id}/download?inline=1`} target="_blank" rel="noopener noreferrer">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={`/api/admin/files/${id}/preview`} alt={`Vorschau ${label}`} className="checker h-14 w-14 rounded border border-line object-contain" loading="lazy" />
-        </a>
-      )}
-      <a href={`/api/admin/files/${id}/download`} className="inline-flex items-center gap-1 text-xs text-accent-fg hover:underline">
-        <Download className="h-3.5 w-3.5" aria-hidden /> {label}
-      </a>
     </div>
   );
 }

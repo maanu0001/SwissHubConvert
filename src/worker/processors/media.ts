@@ -193,15 +193,21 @@ export async function joinAudio(ctx: JobContext, target: FormatId): Promise<Proc
     if (!p.audio[0]) throw new JobError("no_audio", `«${input.name}» enthält keine Audiospur.`);
     probes.push(p);
   }
-  const segs = ctx.inputs.map((input, i) => {
-    const dur = probes[i].duration;
-    const c = o.clips?.[i] ?? {};
+  // segments in playback order; a source may appear several times (cut into parts)
+  const list = o.clips?.length ? o.clips : ctx.inputs.map(() => ({}) as { start?: number; end?: number; input?: number });
+  const segs = list.map((c, i) => {
+    const src = c.input ?? i;
+    const input = ctx.inputs[src];
+    if (!input) throw new JobError("bad_clips", "Ein Clip verweist auf eine Datei, die fehlt.");
+    const dur = probes[src].duration;
     const start = Math.max(0, Math.min(c.start ?? 0, dur || (c.start ?? 0)));
     const end = c.end !== undefined && (!dur || c.end < dur) ? c.end : dur;
     if (!(end > start)) throw new JobError("bad_trim", `Der Zeitbereich von «${input.name}» ist leer oder liegt ausserhalb der Datei.`);
-    return { start, end, len: end - start };
+    // input seek (-ss before -i) resets timestamps to 0, so atrim works relative to `pre`
+    const pre = Math.max(0, Math.floor(start) - 5);
+    return { src, start, end, len: end - start, pre };
   });
-  let xf = ctx.inputs.length > 1 && o.crossfade ? o.crossfade : 0;
+  let xf = segs.length > 1 && o.crossfade ? o.crossfade : 0;
   if (xf) xf = Math.min(xf, ...segs.map((s) => s.len / 2));
   const total = segs.reduce((a, s) => a + s.len, 0) - xf * (segs.length - 1);
   const s = await getSettings();
@@ -213,7 +219,8 @@ export async function joinAudio(ctx: JobContext, target: FormatId): Promise<Proc
   const layout = ch === 1 ? "mono" : "stereo";
   const parts: string[] = [];
   segs.forEach((g, i) => {
-    parts.push(`[${i}:${probes[i].audio[0].index}]atrim=start=${g.start.toFixed(3)}:end=${g.end.toFixed(3)},asetpts=PTS-STARTPTS,aresample=${sr},aformat=sample_fmts=fltp:channel_layouts=${layout}[a${i}]`);
+    // every segment reads its own decoder instance of the source (-i per segment)
+    parts.push(`[${i}:${probes[g.src].audio[0].index}]atrim=start=${(g.start - g.pre).toFixed(3)}:end=${(g.end - g.pre).toFixed(3)},asetpts=PTS-STARTPTS,aresample=${sr},aformat=sample_fmts=fltp:channel_layouts=${layout}[a${i}]`);
   });
   let last: string;
   if (segs.length === 1) last = "a0";
@@ -233,8 +240,11 @@ export async function joinAudio(ctx: JobContext, target: FormatId): Promise<Proc
 
   const out = ctx.tmp(`result.${FORMATS[target].extensions[0]}`);
   const args: string[] = [];
-  for (const input of ctx.inputs) {
+  for (const g of segs) {
+    const input = ctx.inputs[g.src];
     if (input.format === "ts" || input.format === "mpeg") args.push("-fflags", "+genpts");
+    // seek close to the segment so long sources are not decoded from the start for every part
+    if (g.pre > 0) args.push("-ss", String(g.pre));
     args.push("-i", input.path);
   }
   args.push("-filter_complex", parts.join(";"), "-map", "[out]", "-vn", "-sn", "-dn", "-map_metadata", "-1");
@@ -242,8 +252,8 @@ export async function joinAudio(ctx: JobContext, target: FormatId): Promise<Proc
   if (target === "mp3") args.push("-id3v2_version", "3", "-write_id3v1", "1");
   if (target === "m4a") args.push("-movflags", "+faststart");
   args.push("-f", AUDIO_MUXER[target], out);
-  await runFfmpeg(ctx, args, total, ctx.inputs.length > 1 ? "Clips werden zusammengefügt" : "Audio wird bearbeitet");
-  const name = outName(ctx.inputs[0].name, target, ctx.inputs.length > 1 ? "-zusammengefuegt" : "-bearbeitet");
+  await runFfmpeg(ctx, args, total, segs.length > 1 ? "Clips werden zusammengefügt" : "Audio wird bearbeitet");
+  const name = outName(ctx.inputs[0].name, target, segs.length > 1 ? "-zusammengefuegt" : "-bearbeitet");
   return { path: out, name, format: target, resultInfo: { duration: Math.round(total * 10) / 10, clips: segs.length } };
 }
 

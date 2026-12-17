@@ -54,7 +54,7 @@ export const config = {
   jobsPerHourPerClient: int("JOBS_PER_HOUR_PER_CLIENT", 300),
   linkJobsPerHourPerClient: int("LINK_JOBS_PER_HOUR_PER_CLIENT", 20),
 
-  fileRetentionHours: int("FILE_RETENTION_HOURS", 24),
+  fileRetentionHours: int("FILE_RETENTION_HOURS", 1),
   historyRetentionDays: int("HISTORY_RETENTION_DAYS", 90),
 
   // Worker

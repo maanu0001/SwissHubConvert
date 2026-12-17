@@ -74,5 +74,20 @@ export function useJobs() {
     [states],
   );
 
-  return { states, track, resolve };
+  /** Fetches these jobs once more (e.g. after a ZIP download marked them as downloaded). */
+  const refresh = useCallback(async (list: JobRef[]) => {
+    if (!list.length) return;
+    try {
+      const { jobs } = await fetchJobs(list.slice(0, 100));
+      setStates((prev) => {
+        const next = { ...prev };
+        for (const j of jobs) next[j.id] = j;
+        return next;
+      });
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  return { states, track, resolve, refresh };
 }

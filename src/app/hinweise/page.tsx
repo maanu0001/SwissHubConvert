@@ -6,31 +6,26 @@ export const dynamic = "force-dynamic";
 
 export default async function Hinweise() {
   const s = await getSettings().catch(() => null);
-  const hours = s?.fileRetentionHours ?? 24;
+  const hours = s?.fileRetentionHours ?? 1;
   const days = s?.historyRetentionDays ?? 90;
   return (
     <article className="mx-auto max-w-3xl space-y-8 px-4 pb-16 pt-10 sm:px-6">
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Datenschutz &amp; Hinweise</h1>
-        <p className="mt-2 text-muted">Was mit Ihren Dateien passiert – kurz und ehrlich.</p>
+        <p className="mt-2 text-muted">Was mit deinen Dateien passiert – kurz und ehrlich.</p>
       </header>
 
       <section className="space-y-2">
-        <h2 className="text-lg font-semibold">Aufbewahrung</h2>
+        <h2 className="text-lg font-semibold">Nichts wird gespeichert</h2>
         <ul className="list-disc space-y-1 pl-5 text-muted">
-          <li>Hochgeladene Dateien und Ergebnisse werden nach <strong className="text-fg">{hours} Stunden</strong> automatisch gelöscht.</li>
-          <li>Über «Löschen» entfernen Sie eine Datei samt Ergebnissen sofort.</li>
+          <li>Deine Dateien werden nur für die Umwandlung verwendet. Das Ergebnis wird <strong className="text-fg">direkt nach dem Download gelöscht</strong>, das Original ebenfalls, sobald es nicht mehr für eine andere Umwandlung gebraucht wird.</li>
+          <li>Was nicht heruntergeladen wird, löscht das System spätestens nach <strong className="text-fg">{hours === 1 ? "einer Stunde" : `${hours} Stunden`}</strong> automatisch.</li>
+          <li>Über «Löschen» entfernst du eine Datei samt Ergebnissen jederzeit sofort.</li>
+          <li>Administratoren von SwissHub haben keinen Zugriff auf deine Dateien und sehen keine Inhalte.</li>
           <li>
-            Technische Verlaufsdaten (Datum, Dateiname, Formate, Grössen, Dauer, Status, Fehlermeldung) werden {days} Tage aufbewahrt, danach gelöscht. Die IP-Adresse wird nicht gespeichert, nur ein nicht umkehrbarer Kurzwert für Missbrauchsschutz.
+            Für die Betriebsstatistik bleiben anonyme Angaben (Datum, Formate, Grössen, Dauer, Status, Fehlercode) {days} Tage erhalten – ohne Dateinamen und ohne Inhalte. Die IP-Adresse wird nicht gespeichert, nur ein nicht umkehrbarer Kurzwert für den Missbrauchsschutz.
           </li>
         </ul>
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-lg font-semibold">Zugriff durch Administratoren</h2>
-        <p className="text-muted">
-          Während der Aufbewahrungszeit können Administratoren von SwissHub auf Originale und Ergebnisse zugreifen, z. B. zur Fehleranalyse oder Missbrauchsbekämpfung. Laden Sie keine Dateien hoch, die niemand ausser Ihnen sehen darf.
-        </p>
       </section>
 
       <section className="space-y-2">

@@ -61,7 +61,7 @@ export function ToolGrid() {
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-muted">Kein Werkzeug gefunden. Tipp: Laden Sie die Datei oben hoch – passende Zielformate werden automatisch angezeigt.</p>
+        <p className="text-sm text-muted">Kein Werkzeug gefunden. Tipp: Lade deine Datei oben hoch – passende Zielformate werden automatisch angezeigt.</p>
       )}
       <p className="sr-only" aria-live="polite">
         {results.length} von {TOOLS.length} Werkzeugen

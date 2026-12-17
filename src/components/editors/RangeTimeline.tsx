@@ -38,6 +38,7 @@ export function RangeTimeline({
     const target = e.currentTarget as HTMLElement;
     target.setPointerCapture(e.pointerId);
     const move = (ev: PointerEvent) => {
+      if (mode === "move" && Math.abs(ev.clientX - e.clientX) < 3) return;
       const t = timeAt(ev.clientX);
       if (mode === "start") onChange(Math.min(t, e0 - minLength), e0);
       else if (mode === "end") onChange(s0, Math.max(t, s0 + minLength));
@@ -46,7 +47,9 @@ export function RangeTimeline({
         onChange(s0 + d, e0 + d);
       }
     };
-    const up = () => {
+    const up = (ev: PointerEvent) => {
+      // a click without dragging inside the selection places the cursor there
+      if (mode === "move" && onSeek && Math.abs(ev.clientX - e.clientX) < 3) onSeek(timeAt(ev.clientX));
       target.removeEventListener("pointermove", move);
       target.removeEventListener("pointerup", up);
       target.removeEventListener("pointercancel", up);

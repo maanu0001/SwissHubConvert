@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 const TOOL_LABELS: Record<string, string> = {
   convert: "Umwandeln", compress: "Komprimieren", images_to_pdf: "Bilder → PDF", pdf_merge: "PDF zusammenfügen", pdf_split: "PDF aufteilen",
-  pdf_edit: "PDF-Seiten", pdf_ocr: "OCR", link_download: "Link-Download",
+  pdf_edit: "PDF-Seiten", pdf_ocr: "OCR", link_download: "Link-Download", audio_join: "Audio-Editor",
 };
 
 const sel = "h-9 rounded-lg border border-line bg-surface px-2 text-sm";
@@ -39,13 +39,8 @@ export default async function History({ searchParams }: { searchParams: Promise<
       warnings: r.warnings ?? [],
       lossy: typeof info.lossy === "boolean" ? (info.lossy as boolean) : null,
       filesDeleted: !!r.files_deleted_at,
-      inputId: r.first_input_id,
-      inputAvailable: r.input_available,
-      inputPreview: r.input_preview,
-      outputId: r.output_file_id,
-      outputName: r.output_name,
-      outputAvailable: r.output_available,
-      outputPreview: r.output_preview,
+      downloaded: !!r.downloaded_at,
+      expiresInMin: r.expires_at ? Math.max(0, Math.ceil((r.expires_at.getTime() - Date.now()) / 60000)) : null,
     };
   });
   const pages = Math.max(1, Math.ceil(total / pageSize));
@@ -60,7 +55,7 @@ export default async function History({ searchParams }: { searchParams: Promise<
       <form className="flex flex-wrap items-end gap-2 rounded-xl border border-line bg-surface p-3" method="get">
         <label className="flex flex-col gap-1 text-xs text-muted">
           Suche
-          <input name="q" defaultValue={sp.q ?? ""} placeholder="Dateiname oder Auftrags-ID" className={`${sel} w-56`} />
+          <input name="q" defaultValue={sp.q ?? ""} placeholder="Auftrags-ID oder Dateiname" className={`${sel} w-56`} />
         </label>
         <label className="flex flex-col gap-1 text-xs text-muted">
           Von
@@ -79,6 +74,7 @@ export default async function History({ searchParams }: { searchParams: Promise<
             <option value="canceled">Abgebrochen</option>
             <option value="queued">Wartend</option>
             <option value="running">Läuft</option>
+            <option value="downloaded">Nach Download gelöscht</option>
             <option value="files_deleted">Dateien gelöscht</option>
           </select>
         </label>
@@ -111,7 +107,9 @@ export default async function History({ searchParams }: { searchParams: Promise<
           Zurücksetzen
         </Link>
       </form>
-      <p className="text-sm text-muted">{total.toLocaleString("de-CH")} Aufträge</p>
+      <p className="text-sm text-muted">
+        {total.toLocaleString("de-CH")} Aufträge · Dateinamen sind nur sichtbar, solange die Dateien noch auf dem Server liegen.
+      </p>
       <HistoryTable rows={items} />
       {pages > 1 && (
         <nav aria-label="Seiten" className="flex items-center gap-2 text-sm">

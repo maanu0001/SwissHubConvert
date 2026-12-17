@@ -2,8 +2,9 @@
 /* eslint-disable @next/next/no-img-element */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
-import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
+import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
+import { markerProps, moveToIndex, staticStrategy, useInsertDrag, type DropSide } from "./useInsertDrag";
 import { CSS } from "@dnd-kit/utilities";
 import { RotateCcw, RotateCw, Trash2, Undo2, Redo2, Copy, Play, Maximize2, MoreHorizontal, CheckSquare, Square, ArrowDownUp, Loader2, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { createJob } from "@/lib/client";
@@ -44,7 +45,6 @@ export function PdfPageEditor({ files, password, onJob }: { files: PdfSource[]; 
   const [anchor, setAnchor] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; uid: string } | null>(null);
   const [zoom, setZoom] = useState<string | null>(null);
-  const [dragId, setDragId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pw, setPw] = useState<Record<string, string>>({});
@@ -210,15 +210,21 @@ export function PdfPageEditor({ files, password, onJob }: { files: PdfSource[]; 
     };
   }, [menu]);
 
-  const onDragStart = (e: DragStartEvent) => setDragId(String(e.active.id));
+  // dragging a selected page moves the whole selection
+  const dnd = useInsertDrag(
+    pages.map((p) => p.uid),
+    "x",
+    (id) => (sel.has(id) && sel.size > 1 ? new Set(sel) : new Set([id])),
+  );
+  const dragId = dnd.activeId;
+  const dragCount = dragId && sel.has(dragId) ? sel.size : 1;
   const onDragEnd = (e: DragEndEvent) => {
-    setDragId(null);
-    if (!e.over || e.active.id === e.over.id) return;
-    const ids = pages.map((p) => p.uid);
-    const from = ids.indexOf(String(e.active.id));
-    const to = ids.indexOf(String(e.over.id));
-    setPages((ps) => arrayMove(ps, from, to));
-    setMsg(`Seite an Position ${to + 1} verschoben.`);
+    const id = String(e.active.id);
+    const group = sel.has(id) && sel.size > 1 ? new Set(sel) : new Set([id]);
+    const at = dnd.finish(e);
+    if (at === null) return;
+    setPages((ps) => moveToIndex(ps, (p) => p.uid, group, at));
+    setMsg(group.size > 1 ? `${group.size} Seiten verschoben.` : "Seite verschoben.");
   };
 
   const submit = async () => {
@@ -338,8 +344,8 @@ export function PdfPageEditor({ files, password, onJob }: { files: PdfSource[]; 
         </div>
       )}
 
-      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragId(null)}>
-        <SortableContext items={pages.map((p) => p.uid)} strategy={rectSortingStrategy}>
+      <DndContext sensors={sensors} collisionDetection={closestCenter} {...dnd.handlers} onDragEnd={onDragEnd}>
+        <SortableContext items={pages.map((p) => p.uid)} strategy={staticStrategy}>
           <ol className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" onClick={(e) => e.target === e.currentTarget && setSel(new Set())}>
             {pages.map((p, i) => (
               <PageCard
@@ -354,6 +360,8 @@ export function PdfPageEditor({ files, password, onJob }: { files: PdfSource[]; 
                 onRotate={(d) => rotate(d, p.uid)}
                 onDelete={() => remove(p.uid)}
                 onZoom={() => setZoom(p.uid)}
+                marker={dnd.markerFor(p.uid)}
+                dimmed={!!dragId && dragId !== p.uid && dragCount > 1 && sel.has(p.uid)}
               />
             ))}
           </ol>
@@ -361,7 +369,14 @@ export function PdfPageEditor({ files, password, onJob }: { files: PdfSource[]; 
         {/* portaled: an animated (transformed) ancestor would otherwise offset the fixed overlay */}
         {typeof document !== "undefined" &&
           createPortal(
-            <DragOverlay zIndex={60}>{dragPage ? <div className="h-full w-full cursor-grabbing overflow-hidden rounded-xl border-2 border-accent-bright bg-surface-2 p-2 shadow-[var(--shadow-lift)]"><PageImage src={thumb(dragPage)} rotate={dragPage.rotate} label={dragPage.page} /></div> : null}</DragOverlay>,
+            <DragOverlay zIndex={60}>
+              {dragPage ? (
+                <div className="relative h-full w-full scale-95 cursor-grabbing rounded-xl border-2 border-accent-bright bg-surface-2 p-2 opacity-80 shadow-[var(--shadow-lift)]">
+                  <PageImage src={thumb(dragPage)} rotate={dragPage.rotate} label={dragPage.page} />
+                  {dragCount > 1 && <span className="absolute -right-2 -top-2 flex h-7 min-w-7 items-center justify-center rounded-full bg-accent-bright px-2 text-xs font-bold text-white shadow-lg">{dragCount}</span>}
+                </div>
+              ) : null}
+            </DragOverlay>,
             document.body,
           )}
       </DndContext>
@@ -439,8 +454,8 @@ function PageImage({ src, rotate, label }: { src: string | null; rotate: number;
   );
 }
 
-function PageCard({ p, index, thumb, color, selected, onClick, onMenu, onRotate, onDelete, onZoom }: {
-  p: Page; index: number; thumb: string | null; color: string | null; selected: boolean;
+function PageCard({ p, index, thumb, color, selected, onClick, onMenu, onRotate, onDelete, onZoom, marker, dimmed }: {
+  p: Page; index: number; thumb: string | null; color: string | null; selected: boolean; marker: DropSide | null; dimmed: boolean;
   onClick: (e: React.MouseEvent) => void; onMenu: (x: number, y: number) => void; onRotate: (d: 90 | 270) => void; onDelete: () => void; onZoom: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: p.uid });
@@ -448,7 +463,7 @@ function PageCard({ p, index, thumb, color, selected, onClick, onMenu, onRotate,
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`group pop-in relative rounded-xl border bg-surface-2 p-2 transition-[border-color,box-shadow,opacity] ${isDragging ? "opacity-30" : ""} ${selected ? "border-accent-bright shadow-[0_0_0_1px_var(--accent-bright),0_10px_30px_-12px_var(--accent-bright)]" : "border-line hover:border-line-strong"}`}
+      className={`group pop-in relative rounded-xl border bg-surface-2 p-2 transition-[border-color,box-shadow,opacity] ${isDragging || dimmed ? "opacity-30" : ""} ${selected ? "border-accent-bright shadow-[0_0_0_1px_var(--accent-bright),0_10px_30px_-12px_var(--accent-bright)]" : "border-line hover:border-line-strong"}`}
       onContextMenu={(e) => {
         e.preventDefault();
         onMenu(e.clientX, e.clientY);
@@ -484,6 +499,7 @@ function PageCard({ p, index, thumb, color, selected, onClick, onMenu, onRotate,
           </button>
         </div>
       </div>
+      {marker && <span {...markerProps(marker, "x")} />}
       {selected && <span className="pointer-events-none absolute left-3 top-3 flex h-5 w-5 items-center justify-center rounded-full bg-accent-bright text-[10px] font-bold text-white">✓</span>}
       <button type="button" className="absolute right-3 top-3 hidden h-7 w-7 items-center justify-center rounded-md bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100 sm:flex" aria-label={`Seite ${index + 1} vergrössern`} onClick={onZoom}>
         <Maximize2 className="h-3.5 w-3.5" aria-hidden />

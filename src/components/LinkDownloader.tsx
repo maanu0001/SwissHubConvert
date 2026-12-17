@@ -31,7 +31,7 @@ export function LinkDownloader() {
       return;
     }
     if (!ack) {
-      setError("Bitte bestätigen, dass Sie zum Herunterladen berechtigt sind.");
+      setError("Bitte bestätige, dass du zum Herunterladen berechtigt bist.");
       return;
     }
     try {

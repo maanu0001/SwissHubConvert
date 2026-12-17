@@ -448,7 +448,7 @@ async function main() {
     }
   };
   void cleanupTick().catch((e) => log("[cleanup] failed:", e.message));
-  const cleaner = setInterval(() => void cleanupTick().catch((e) => log("[cleanup] failed:", e.message)), 5 * 60_000);
+  const cleaner = setInterval(() => void cleanupTick().catch((e) => log("[cleanup] failed:", e.message)), 60_000);
   await reap().catch(() => {});
 
   const shutdown = async (sig: string) => {

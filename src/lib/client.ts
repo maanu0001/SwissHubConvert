@@ -84,6 +84,7 @@ export interface PublicJob {
   targetFormat: FormatId | null;
   output: null | { name: string; size: number; format: FormatId | null; mime: string | null; downloadUrl: string; previewUrl: string | null; previewKind: "image" | "audio" | "video" | null; expiresAt: string };
   filesDeleted: boolean;
+  downloaded?: boolean;
 }
 
 export function fetchJobs(refs: { id: string; token: string }[]) {

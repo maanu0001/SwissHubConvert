@@ -4,8 +4,8 @@ import type { RuntimeSettings } from "@/lib/settings";
 import { Button, Field, Notice, inputClass } from "../ui";
 
 const FIELDS: { key: keyof RuntimeSettings; label: string; hint?: string; unit?: string }[] = [
-  { key: "fileRetentionHours", label: "Aufbewahrung Dateien", unit: "Stunden", hint: "Originale und Ergebnisse werden danach automatisch gelöscht. Eine Verkürzung gilt auch für bestehende Dateien." },
-  { key: "historyRetentionDays", label: "Aufbewahrung Verlauf", unit: "Tage", hint: "Verlaufsmetadaten (ohne Dateien)." },
+  { key: "fileRetentionHours", label: "Aufbewahrung Dateien", unit: "Stunden", hint: "Heruntergeladene Ergebnisse werden sofort gelöscht. Dateien, die nie heruntergeladen werden, löscht das System nach dieser Zeit (1 bis 24 Stunden)." },
+  { key: "historyRetentionDays", label: "Aufbewahrung Verlauf", unit: "Tage", hint: "Anonyme Statistik ohne Dateien und ohne Dateinamen." },
   { key: "maxUploadMb", label: "Max. Dateigrösse", unit: "MB" },
   { key: "maxVideoMinutes", label: "Max. Videolänge", unit: "Minuten", hint: "Audio: das Vierfache." },
   { key: "maxActiveJobsPerClient", label: "Gleichzeitige Aufträge pro Nutzer" },

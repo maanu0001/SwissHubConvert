@@ -64,6 +64,7 @@ export interface JobRow {
   started_at: Date | null;
   finished_at: Date | null;
   files_deleted_at: Date | null;
+  downloaded_at: Date | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -254,7 +255,12 @@ export async function validateJob(req: JobRequest): Promise<ValidatedJob> {
         if (c !== "audio" && c !== "video") throw new UserError("bad_input", `«${f.original_name}» ist keine Audio- oder Videodatei.`);
       }
       if (!targetFormat || !(AUDIO_FORMATS as readonly string[]).includes(targetFormat)) throw new UserError("bad_target", "Bitte ein Audio-Zielformat wählen.");
-      if (options.clips && options.clips.length !== inputs.length) throw new UserError("bad_options", "Die Clip-Liste passt nicht zu den Dateien.");
+      if (options.clips) {
+        const explicit = options.clips.some((c) => c.input !== undefined);
+        if (!explicit && options.clips.length !== inputs.length) throw new UserError("bad_options", "Die Clip-Liste passt nicht zu den Dateien.");
+        if (explicit && options.clips.some((c) => c.input === undefined || c.input >= inputs.length)) throw new UserError("bad_options", "Ein Clip verweist auf eine Datei, die fehlt.");
+        if (!options.clips.length) throw new UserError("bad_options", "Mindestens ein Clip ist nötig.");
+      }
       sourceFormat = inputs[0].format;
       category = "audio";
       break;
@@ -389,6 +395,7 @@ export interface PublicJob {
   targetFormat: FormatId | null;
   output: null | { name: string; size: number; format: FormatId | null; mime: string | null; downloadUrl: string; previewUrl: string | null; previewKind: "image" | "audio" | "video" | null; expiresAt: string };
   filesDeleted: boolean;
+  downloaded: boolean;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -444,6 +451,7 @@ export async function publicJob(j: JobRow, token: string): Promise<PublicJob> {
     targetFormat: j.target_format,
     output,
     filesDeleted: !!j.files_deleted_at,
+    downloaded: !!j.downloaded_at,
     createdAt: j.created_at.toISOString(),
     startedAt: j.started_at?.toISOString() ?? null,
     finishedAt: j.finished_at?.toISOString() ?? null,

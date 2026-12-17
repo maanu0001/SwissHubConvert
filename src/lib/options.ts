@@ -51,7 +51,8 @@ export const jobOptionsSchema = z
     volume: z.number().min(-30).max(30).optional(), // gain in dB
     normalize: z.boolean().optional(),
     // audio join: one clip per input (same order), each optionally trimmed
-    clips: z.array(z.object({ start: seconds.optional(), end: seconds.optional() }).strict()).max(50).optional(),
+    // audio_join: segments in playback order; `input` = index of the source file (default: clip index)
+    clips: z.array(z.object({ start: seconds.optional(), end: seconds.optional(), input: z.number().int().min(0).max(49).optional() }).strict()).max(100).optional(),
     crossfade: z.number().min(0).max(10).optional(),
     // video
     videoHeight: z.union([z.literal(2160), z.literal(1440), z.literal(1080), z.literal(720), z.literal(480), z.literal(360), z.literal(240)]).optional(),

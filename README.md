@@ -16,7 +16,8 @@ umwandeln und komprimieren – ohne Konto, ohne Werbung, ohne Paywall.
 
 | Bereich | Umfang |
 |---|---|
-| Vorschau & Editoren | Jede Datei wird direkt als Vorschau angezeigt (Bild, PDF-/Dokumentseiten, Video-Filmstreifen, Audio-Wellenform, Textauszug). Editoren per Drag-and-drop: Bild (Zuschnitt mit Griffen, Seitenverhältnis, drehen, spiegeln, Grösse), Video (Zuschnitt an der Zeitleiste, Ton entfernen), Audio (Wellenform mit Trimm, Ein-/Ausblenden, Lautstärke, Normalisieren), Audio-Editor (mehrere Clips trimmen, anordnen, Crossfade), PDF-Seiten (Seiten aus mehreren PDFs verschieben, drehen, duplizieren, löschen, Rückgängig, Kontextmenü) |
+| Datenschutz | Ergebnisse werden direkt nach dem Download gelöscht, Originale sobald sie nicht mehr gebraucht werden; nie heruntergeladene Dateien nach 1 Stunde (einstellbar bis 24 h). Nach dem Löschen bleiben nur anonyme Statistikdaten ohne Dateinamen. |
+| Vorschau & Editoren | Jede Datei wird direkt als Vorschau angezeigt (Bild, PDF-/Dokumentseiten, Video-Filmstreifen, Audio-Wellenform, Textauszug). Editoren per Drag-and-drop: Bild (Zuschnitt mit Griffen, Seitenverhältnis, drehen, spiegeln, Grösse), Video (Zuschnitt an der Zeitleiste, Ton entfernen), Audio (Wellenform mit Trimm, Ein-/Ausblenden, Lautstärke, Normalisieren), Audio-Editor (Clips am Cursor schneiden, Teile trimmen, duplizieren und per Drag-and-drop anordnen, Crossfade), PDF-Seiten (Seiten aus mehreren PDFs verschieben, drehen, duplizieren, löschen, Rückgängig, Kontextmenü) |
 | Bilder | PNG, JPG, WebP, AVIF, GIF, HEIC/HEIF, TIFF, BMP, ICO, SVG (sicher gerastert, SVG→PDF als Vektor); skalieren, zuschneiden (Seitenverhältnis/Pixel), drehen, spiegeln, Qualität, Metadaten; Animation (GIF/WebP) und Transparenz erhalten wo möglich, sonst Hintergrundfarbe wählbar; Bilder→PDF mit Drag-and-drop-Reihenfolge |
 | Audio | MP3, WAV, FLAC, AAC, M4A (AAC/ALAC), OGG, OPUS, AIFF, WMA; Bitrate, Abtastrate, Kanäle, Zuschnitt; Metadaten/Cover übernommen; ohne Neukodierung, wenn der Codec passt |
 | Video | MP4, MOV, MKV, WebM, AVI, M4V, MPEG, TS; Container/Codec-Regeln mit Umpacken ohne Neukodierung, sonst H.264/AAC, VP9/Opus, Xvid/MP3, MPEG-2/MP2; Zuschnitt, Auflösung, Ton entfernen, Audio extrahieren, GIF, Einzelbild/Bildserie |
@@ -24,7 +25,7 @@ umwandeln und komprimieren – ohne Konto, ohne Werbung, ohne Paywall.
 | PDF | Zusammenfügen, Aufteilen (Seiten/Bereiche), Seiten auswählen/löschen/drehen/umsortieren (mit Vorschau), Komprimieren, PDF↔Bilder, Text, PDF→DOCX/ODT/RTF (Layout- oder Fliesstext-Modus), OCR Deutsch/Englisch (durchsuchbare PDF, TXT, DOCX); Passwort-PDFs nur mit Passwort, nie gespeichert |
 | Komprimierung | Bilder, Audio, Video, PDF, DOCX/XLSX/PPTX/ODT/ODS/ODP; Presets «Beste Qualität» (Standard), «Ausgewogen», «Kleinste Datei»; verlustfrei zuerst, verlustbehaftete Schritte ausgewiesen; ehrliche Meldung ohne Ersparnis |
 | Links | YouTube → MP4/MP3 (öffentliche Einzelvideos, beste Quellqualität), direkte HTTPS-Datei-Links mit SSRF-Schutz; eigener Worker-Container |
-| Admin | `/admin`: Login, erzwungener Passwortwechsel, Rate-Limits, Übersicht (Speicher, Queue, Worker, Top-Umwandlungen), Verlauf mit Suche/Filtern, geschützte Vorschau/Downloads, Löschen, Einstellungen (Aufbewahrung, Limits, Link-Downloads, Wartung) |
+| Admin | `/admin`: Login, erzwungener Passwortwechsel, Rate-Limits, Übersicht (Speicher, Queue, Worker, Top-Umwandlungen), Datenschutz-Übersicht (Dateien auf dem Server, Löschungen, Notfall-Löschknopf), Aktivität pro Tag, häufigste Fehler, anonymer Verlauf ohne Zugriff auf Dateiinhalte, Löschen, Einstellungen (Aufbewahrung, Limits, Link-Downloads, Wartung) |
 
 ## Entwicklung
 

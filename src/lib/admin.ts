@@ -1,6 +1,8 @@
 import { query, queryOne } from "./db";
 import { deleteJobFiles } from "./jobs";
 import { storageStatus } from "./storage";
+import { deleteExpiredFiles } from "./purge";
+import { getSettings } from "./settings";
 import type { Category, FormatId, JobTool } from "./capabilities";
 
 export interface HistoryFilter {
@@ -32,6 +34,8 @@ export interface HistoryRow {
   started_at: Date | null;
   finished_at: Date | null;
   files_deleted_at: Date | null;
+  downloaded_at: Date | null;
+  expires_at: Date | null;
   input_file_ids: string[];
   output_file_id: string | null;
   output_name: string | null;
@@ -60,6 +64,7 @@ export async function listHistory(f: HistoryFilter): Promise<{ rows: HistoryRow[
   }
   if (f.status && STATUSES.includes(f.status)) add("j.status = ?", f.status);
   if (f.status === "files_deleted") where.push("j.files_deleted_at IS NOT NULL");
+  if (f.status === "downloaded") where.push("j.downloaded_at IS NOT NULL");
   if (f.category && CATEGORIES.includes(f.category)) add("j.category = ?", f.category);
   if (f.format && /^[a-z0-9]{2,5}$/.test(f.format)) {
     params.push(f.format);
@@ -73,7 +78,9 @@ export async function listHistory(f: HistoryFilter): Promise<{ rows: HistoryRow[
   const total = (await queryOne<{ n: number }>(`SELECT COUNT(*)::int AS n FROM jobs j ${w}`, params))?.n ?? 0;
   const rows = await query<HistoryRow>(
     `SELECT j.id, j.tool, j.category, j.source_format, j.target_format, j.status, j.input_name, j.input_size, j.output_size,
-            j.error_code, j.error_message, j.warnings, j.result_info, j.created_at, j.started_at, j.finished_at, j.files_deleted_at,
+            j.error_code, j.error_message, j.warnings, j.result_info, j.created_at, j.started_at, j.finished_at, j.files_deleted_at, j.downloaded_at,
+            CASE WHEN (o.id IS NOT NULL AND o.deleted_at IS NULL) OR (i.id IS NOT NULL AND i.deleted_at IS NULL)
+                 THEN GREATEST(CASE WHEN o.deleted_at IS NULL THEN o.expires_at END, CASE WHEN i.deleted_at IS NULL THEN i.expires_at END) END AS expires_at,
             j.input_file_ids, j.output_file_id, j.attempts,
             o.original_name AS output_name,
             (o.id IS NOT NULL AND o.deleted_at IS NULL AND o.expires_at > now()) AS output_available,
@@ -124,5 +131,58 @@ export async function dashboardStats() {
      FROM jobs WHERE status = 'succeeded' AND finished_at > now() - interval '24 hours'`,
   );
   const oldestQueued = await queryOne<{ age_s: number | null }>("SELECT EXTRACT(EPOCH FROM now() - MIN(created_at))::int AS age_s FROM jobs WHERE status = 'queued'");
-  return { storage, queue, workers, last24, top, durations, oldestQueuedSeconds: oldestQueued?.age_s ?? null };
+
+  // privacy: what is on the server right now, and how files left it
+  const present = await queryOne<{ n: number; bytes: string; oldest_s: number | null; next_s: number | null }>(
+    `SELECT COUNT(*)::int AS n, COALESCE(SUM(size_bytes), 0)::bigint AS bytes,
+            EXTRACT(EPOCH FROM now() - MIN(created_at))::int AS oldest_s,
+            GREATEST(0, EXTRACT(EPOCH FROM MIN(expires_at) - now()))::int AS next_s
+     FROM files WHERE deleted_at IS NULL AND status = 'ready'`,
+  );
+  const gone = await queryOne<{ downloaded: number; expired: number }>(
+    `SELECT COUNT(*) FILTER (WHERE downloaded_at IS NOT NULL)::int AS downloaded,
+            COUNT(*) FILTER (WHERE downloaded_at IS NULL AND files_deleted_at IS NOT NULL)::int AS expired
+     FROM jobs WHERE tool <> 'pdf_thumbs' AND status = 'succeeded' AND created_at > now() - interval '24 hours'`,
+  );
+  // activity of the last 14 days (local calendar days)
+  const daily = await query<{ d: string; ok: number; failed: number }>(
+    `SELECT to_char(date_trunc('day', created_at AT TIME ZONE $1), 'YYYY-MM-DD') AS d,
+            COUNT(*) FILTER (WHERE status = 'succeeded')::int AS ok,
+            COUNT(*) FILTER (WHERE status = 'failed')::int AS failed
+     FROM jobs WHERE tool <> 'pdf_thumbs' AND created_at > now() - interval '14 days'
+     GROUP BY 1 ORDER BY 1`,
+    [process.env.APP_TIMEZONE ?? "Europe/Zurich"],
+  );
+  const categories = await query<{ category: string; n: number }>(
+    "SELECT category, COUNT(*)::int AS n FROM jobs WHERE tool <> 'pdf_thumbs' AND created_at > now() - interval '30 days' GROUP BY category ORDER BY n DESC",
+  );
+  const errors = await query<{ code: string | null; message: string | null; n: number }>(
+    `SELECT error_code AS code, MIN(error_message) AS message, COUNT(*)::int AS n FROM jobs
+     WHERE status = 'failed' AND tool <> 'pdf_thumbs' AND created_at > now() - interval '7 days'
+     GROUP BY error_code ORDER BY n DESC LIMIT 6`,
+  );
+  const volume = await queryOne<{ input: string; output: string }>(
+    `SELECT COALESCE(SUM(input_size), 0)::bigint AS input, COALESCE(SUM(output_size), 0)::bigint AS output
+     FROM jobs WHERE tool <> 'pdf_thumbs' AND created_at > now() - interval '24 hours'`,
+  );
+  const retentionHours = (await getSettings()).fileRetentionHours;
+  return {
+    retentionHours,
+    storage, queue, workers, last24, top, durations, oldestQueuedSeconds: oldestQueued?.age_s ?? null,
+    present: { files: present?.n ?? 0, bytes: Number(present?.bytes ?? 0), oldestSeconds: present?.oldest_s ?? null, nextDeleteSeconds: present?.next_s ?? null },
+    gone: { downloaded: gone?.downloaded ?? 0, expired: gone?.expired ?? 0 },
+    daily, categories, errors,
+    volume: { input: Number(volume?.input ?? 0), output: Number(volume?.output ?? 0) },
+  };
+}
+
+/**
+ * Emergency button: deletes every stored file now (originals, results, previews). Jobs that are
+ * still running are canceled first.
+ */
+export async function purgeAllFiles(): Promise<number> {
+  const active = await query<{ id: string }>("SELECT id FROM jobs WHERE status IN ('queued','running')");
+  for (const j of active) await deleteJobFiles(j.id, true);
+  await query("UPDATE files SET expires_at = now() WHERE deleted_at IS NULL");
+  return deleteExpiredFiles();
 }

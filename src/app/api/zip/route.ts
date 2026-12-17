@@ -5,6 +5,7 @@ import { getJobForToken, type FileRow } from "@/lib/jobs";
 import { absPath } from "@/lib/storage";
 import { contentDisposition } from "@/lib/security";
 import { UserError, jsonError } from "@/lib/errors";
+import { markDownloaded } from "@/lib/purge";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,11 +16,15 @@ export async function GET(req: Request): Promise<Response> {
     const raw = new URL(req.url).searchParams.get("items") ?? "";
     const pairs = raw.split(",").filter(Boolean).slice(0, 200);
     const outputIds: string[] = [];
+    const jobIds: string[] = [];
     for (const p of pairs) {
       const dot = p.indexOf(".");
       if (dot < 0) continue;
       const j = await getJobForToken(p.slice(0, dot), p.slice(dot + 1)).catch(() => null);
-      if (j?.status === "succeeded" && j.output_file_id) outputIds.push(j.output_file_id);
+      if (j?.status === "succeeded" && j.output_file_id) {
+        outputIds.push(j.output_file_id);
+        jobIds.push(j.id);
+      }
     }
     if (!outputIds.length) throw new UserError("empty", "Keine herunterladbaren Ergebnisse gefunden.", 404);
     const files = await query<FileRow>("SELECT * FROM files WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL AND expires_at > now()", [outputIds]);
@@ -35,6 +40,8 @@ export async function GET(req: Request): Promise<Response> {
       zip.addFile(absPath(f.storage_path!), name, { compress });
     }
     zip.end();
+    // complete ZIP download: delete the results and originals afterwards
+    zip.outputStream.once("end", () => void markDownloaded(jobIds).catch(() => {}));
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
     return new Response(Readable.toWeb(zip.outputStream as unknown as Readable) as unknown as ReadableStream, {
       headers: {

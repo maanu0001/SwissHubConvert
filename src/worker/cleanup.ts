@@ -4,6 +4,7 @@ import { config } from "@/lib/config";
 import { query } from "@/lib/db";
 import { getSettings } from "@/lib/settings";
 import { removeStored } from "@/lib/storage";
+import { deleteExpiredFiles, forgetDeleted } from "@/lib/purge";
 
 /**
  * Retention & housekeeping. Safe to run concurrently (idempotent), but normally guarded by an
@@ -18,14 +19,7 @@ export async function runCleanup(log = console.log): Promise<Record<string, numb
     "UPDATE files SET expires_at = created_at + make_interval(hours => $1) WHERE deleted_at IS NULL AND expires_at > created_at + make_interval(hours => $1)",
     [s.fileRetentionHours],
   );
-  const expired = await query<{ id: string; storage_path: string | null; preview_path: string | null }>(
-    "UPDATE files SET deleted_at = now() WHERE deleted_at IS NULL AND expires_at <= now() RETURNING id, storage_path, preview_path",
-  );
-  for (const f of expired) {
-    await removeStored(f.storage_path);
-    await removeStored(f.preview_path);
-  }
-  stats.filesDeleted = expired.length;
+  stats.filesDeleted = await deleteExpiredFiles();
 
   // 2) Uploads that never completed (client aborted): older than 6 hours.
   const stale = await query<{ id: string; storage_path: string | null }>(
@@ -34,14 +28,8 @@ export async function runCleanup(log = console.log): Promise<Record<string, numb
   for (const f of stale) await removeStored(f.storage_path);
   stats.staleUploads = stale.length;
 
-  // 3) Mark history entries whose files are gone.
-  const marked = await query(
-    `UPDATE jobs j SET files_deleted_at = now()
-     WHERE files_deleted_at IS NULL AND status IN ('succeeded','failed','canceled')
-       AND NOT EXISTS (SELECT 1 FROM files f WHERE f.deleted_at IS NULL AND (f.id = j.output_file_id OR f.id = ANY(j.input_file_ids)))
-     RETURNING id`,
-  );
-  stats.historyMarked = marked.length;
+  // 3) Mark history entries whose files are gone and drop their file names / links.
+  stats.historyMarked = await forgetDeleted();
 
   // 4) History metadata past retention (files are already gone by then).
   const old = await query<{ id: string }>(

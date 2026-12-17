@@ -39,7 +39,7 @@ export const SETTINGS_DEFAULTS: RuntimeSettings = {
 
 /** Bounds for admin-editable numeric settings: [min, max]. */
 export const SETTINGS_BOUNDS: Partial<Record<keyof RuntimeSettings, [number, number]>> = {
-  fileRetentionHours: [1, 24 * 30],
+  fileRetentionHours: [1, 24],
   historyRetentionDays: [1, 3650],
   maxUploadMb: [1, Math.round(config.maxUploadBytes / MB)],
   maxVideoMinutes: [1, 24 * 60],

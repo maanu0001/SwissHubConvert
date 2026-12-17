@@ -8,7 +8,7 @@ test("Mehrfachupload, Zielformat, Konvertierung und ZIP", async ({ page }) => {
   await page.locator('input[type="file"]').setInputFiles([path.join(FIX, "sample.png"), path.join(FIX, "sample.jpg")]);
   await expect(page.getByText(/· hochgeladen/)).toHaveCount(2, { timeout: 30_000 });
   await page.getByLabel("Alle umwandeln in").selectOption("webp");
-  await page.getByRole("button", { name: "Konvertieren" }).click();
+  await page.getByRole("button", { name: "Jetzt umwandeln" }).click();
   await expect(page.getByRole("link", { name: "Herunterladen", exact: true })).toHaveCount(2, { timeout: 60_000 });
   const zip = page.getByRole("link", { name: /Alle als ZIP/ });
   await expect(zip).toBeVisible();
@@ -51,7 +51,7 @@ test("Passwortgeschützte PDF verlangt Passwort und klappt danach", async ({ pag
   await page.goto("/werkzeug/pdf-zu-jpg");
   await page.locator('input[type="file"]').setInputFiles(path.join(FIX, "encrypted.pdf"));
   await expect(page.getByText(/· hochgeladen/)).toBeVisible({ timeout: 30_000 });
-  await page.getByRole("button", { name: "Konvertieren" }).click();
+  await page.getByRole("button", { name: "Jetzt umwandeln" }).click();
   await expect(page.getByText(/passwortgeschützt/).first()).toBeVisible({ timeout: 60_000 });
   await page.getByPlaceholder("PDF-Passwort").fill("geheim");
   await page.getByRole("button", { name: "Erneut versuchen" }).click();

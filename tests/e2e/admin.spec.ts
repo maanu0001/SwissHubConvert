@@ -12,7 +12,7 @@ function envFile(): Record<string, string> {
 }
 
 test("Admin-Endpunkte sind ohne Login geschützt", async ({ request }) => {
-  for (const [method, url] of [["GET", "/api/admin/settings"], ["POST", "/api/admin/jobs/delete"], ["GET", "/api/admin/files/00000000-0000-4000-8000-000000000000/download"]] as const) {
+  for (const [method, url] of [["GET", "/api/admin/settings"], ["POST", "/api/admin/jobs/delete"], ["POST", "/api/admin/purge"]] as const) {
     const r = method === "GET" ? await request.get(url) : await request.post(url, { data: { ids: [] } });
     expect(r.status(), url).toBe(401);
   }
@@ -43,15 +43,13 @@ test("Login, erzwungener Passwortwechsel, Verlauf und Einstellungen", async ({ p
 
   await page.goto("/admin/verlauf?status=succeeded");
   await expect(page.getByRole("heading", { name: "Verlauf" })).toBeVisible();
-  await expect(page.getByText(/Aufträge$/)).toBeVisible();
-  const firstOriginal = page.getByRole("link", { name: "Original" }).first();
-  if (await firstOriginal.count()) {
-    const href = await firstOriginal.getAttribute("href");
-    expect((await page.request.get(href!)).status()).toBe(200);
-  }
+  await expect(page.getByText(/\d+ Aufträge ·/)).toBeVisible();
+  // admins never get file contents: no download links, no file endpoints
+  expect(await page.getByRole("link", { name: "Original" }).count()).toBe(0);
+  expect((await page.request.get("/api/admin/files/00000000-0000-4000-8000-000000000000/download")).status()).toBe(404);
 
   await page.goto("/admin/einstellungen");
-  await page.getByLabel("Aufbewahrung Dateien (Stunden)").fill("24");
+  await page.getByLabel("Aufbewahrung Dateien (Stunden)").fill("1");
   await page.getByRole("button", { name: "Speichern" }).click();
   await expect(page.getByText(/Gespeichert/)).toBeVisible();
 

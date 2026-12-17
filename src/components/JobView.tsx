@@ -1,6 +1,6 @@
 "use client";
-import { useState } from "react";
-import { Download, RotateCcw, X, AlertTriangle, CheckCircle2, Info } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Download, RotateCcw, X, AlertTriangle, CheckCircle2, Info, ShieldCheck } from "lucide-react";
 import { FORMATS } from "@/lib/capabilities";
 import { formatBytes, type PublicJob } from "@/lib/client";
 import { Badge, Button, ButtonLink, Notice, ProgressBar, inputClass } from "./ui";
@@ -30,7 +30,17 @@ export function statusLabel(j: PublicJob | null): string {
 
 export function JobView({ job, onCancel, onRetry }: { job: PublicJob | null; onCancel?: () => void; onRetry?: (password?: string) => void }) {
   const [pw, setPw] = useState("");
+  // the server deletes a result right after its download (short grace period for a second click)
+  const [clicked, setClicked] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (clicked === null) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [clicked]);
   if (!job) return null;
+  const downloaded = clicked !== null || !!job.downloaded;
+  const gone = downloaded && (clicked === null || now - clicked > 25_000);
   const active = job.status === "queued" || job.status === "running";
   const info = job.resultInfo ?? {};
   const steps = (info.steps as Step[] | undefined) ?? [];
@@ -101,16 +111,26 @@ export function JobView({ job, onCancel, onRetry }: { job: PublicJob | null; onC
                 {info.note}
               </p>
             )}
-            <div className="flex flex-wrap gap-2">
-              <ButtonLink href={out.downloadUrl} variant="primary" download={out.name}>
-                <Download className="h-4 w-4" aria-hidden /> Herunterladen
-              </ButtonLink>
-            </div>
-            <p className="text-xs text-muted">Verfügbar bis {new Date(out.expiresAt).toLocaleString("de-CH", { dateStyle: "short", timeStyle: "short" })}, danach automatisch gelöscht.</p>
+            {!gone && (
+              <div className="flex flex-wrap gap-2">
+                <ButtonLink href={out.downloadUrl} variant="primary" download={out.name} onClick={() => setClicked((c) => c ?? Date.now())}>
+                  <Download className="h-4 w-4" aria-hidden /> {downloaded ? "Nochmals herunterladen" : "Herunterladen"}
+                </ButtonLink>
+              </div>
+            )}
+            {downloaded ? (
+              <p className="flex items-center gap-1.5 text-xs text-ok">
+                <ShieldCheck className="h-4 w-4" aria-hidden /> Heruntergeladen. Die Datei wird jetzt vom Server gelöscht.
+              </p>
+            ) : (
+              <p className="text-xs text-muted">Wird nach dem Download sofort vom Server gelöscht – sonst automatisch um {new Date(out.expiresAt).toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" })} Uhr.</p>
+            )}
           </div>
         </div>
       )}
-      {job.status === "succeeded" && !out && !job.resultInfo?.childJobId && <Notice>Das Ergebnis ist abgelaufen oder wurde gelöscht.</Notice>}
+      {job.status === "succeeded" && !out && !job.resultInfo?.childJobId && (
+        <Notice tone={job.downloaded ? "ok" : "info"}>{job.downloaded ? "Heruntergeladen und vom Server gelöscht." : "Das Ergebnis ist abgelaufen und wurde gelöscht."}</Notice>
+      )}
 
       {job.warnings.length > 0 && (
         <ul className="space-y-1">

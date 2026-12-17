@@ -14,7 +14,7 @@ const SAFE_INLINE = new Set(["image/png", "image/jpeg", "image/webp", "image/gif
 export async function streamStoredFile(
   req: Request,
   rel: string,
-  opts: { name: string; format: FormatId | null; mime?: string | null; inline?: boolean; size?: number },
+  opts: { name: string; format: FormatId | null; mime?: string | null; inline?: boolean; size?: number; onComplete?: () => void },
 ): Promise<Response> {
   const p = absPath(rel);
   let st: fs.Stats;
@@ -58,6 +58,8 @@ export async function streamStoredFile(
   headers.set("Content-Length", String(end - start + 1));
   if (req.method === "HEAD") return new Response(null, { status, headers });
   const node = fs.createReadStream(p, { start, end });
+  // the whole file was sent (not just a range): e.g. delete it after the download
+  if (opts.onComplete && start === 0 && end === size - 1) node.once("end", opts.onComplete);
   return new Response(Readable.toWeb(node) as unknown as ReadableStream, { status, headers });
 }
 

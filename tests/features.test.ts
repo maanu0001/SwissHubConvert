@@ -12,6 +12,7 @@ import { query, queryOne, pool } from "@/lib/db";
 import { listZip, readZipEntry } from "@/lib/detect";
 import { isPublicIp, validateUrl } from "@/lib/ssrf";
 import { runCleanup } from "@/worker/cleanup";
+import { markDownloaded, deleteExpiredFiles } from "@/lib/purge";
 import { saveSettings } from "@/lib/settings";
 import { absPath } from "@/lib/storage";
 import { ensureSchema, FIX, killWorkerHard, outputFile, registerInput, startWorker, stopWorker, waitJob, detectOutput } from "./helpers";
@@ -391,6 +392,18 @@ describe("Audio-Editor", () => {
     expect(out.row.original_name).toMatch(/-bearbeitet\.ogg$/);
     expect(Math.abs(dur(out.path) - 1)).toBeLessThan(0.15);
   });
+  it("geschnittene Teile einer Datei neu anordnen", async () => {
+    // one source, cut into two parts, played in reverse order, plus a duplicate
+    const j = await run("audio_join", ["sample.wav"], { clips: [{ input: 0, start: 1, end: 1.5 }, { input: 0, start: 0, end: 1 }, { input: 0, start: 1, end: 1.5 }] }, "mp3");
+    expect(j.error_message ?? "").toBe("");
+    const out = await outputFile(j);
+    expect(out.row.original_name).toMatch(/-zusammengefuegt\.mp3$/);
+    expect(Math.abs(dur(out.path) - 2)).toBeLessThan(0.15);
+  });
+  it("Clip mit fehlender Datei wird abgelehnt", async () => {
+    const a = await registerInput("sample.mp3");
+    await expect(createJob({ tool: "audio_join", inputs: [a], options: { clips: [{ input: 1 }] }, target: "mp3" as never }, client())).rejects.toThrow();
+  });
   it("Clip-Ende vor Start wird abgelehnt", async () => {
     const a = await registerInput("sample.mp3");
     await expect(createJob({ tool: "audio_join", inputs: [a], options: { clips: [{ start: 2, end: 1 }] }, target: "mp3" as never }, client())).rejects.toThrow();
@@ -434,5 +447,41 @@ describe("Vorschau", () => {
   it("lehnt Formate ohne Vorschau ab", async () => {
     const f = await registerInput("sample.svg");
     await expect(createThumbJob(f, client())).rejects.toThrow();
+  });
+});
+
+describe("Nichts wird gespeichert", () => {
+  const exp = async (id: string) => (await queryOne<{ expires_at: Date; deleted_at: Date | null }>("SELECT expires_at, deleted_at FROM files WHERE id = $1", [id]))!;
+  it("löscht Ergebnis und Original nach dem Download und anonymisiert den Verlauf", async () => {
+    const input = await registerInput("sample.png");
+    const job = await createJob({ tool: "convert", inputs: [input], options: {}, target: "jpg" as never }, client());
+    const j = await waitJob(job.id);
+    expect(j.status).toBe("succeeded");
+    const out = await outputFile(j);
+    await markDownloaded([j.id]);
+    const soon = Date.now() + 40_000;
+    expect((await exp(j.output_file_id!)).expires_at.getTime()).toBeLessThan(soon);
+    expect((await exp(input.id)).expires_at.getTime()).toBeLessThan(soon);
+    // skip the grace period
+    await query("UPDATE files SET expires_at = now() WHERE id = ANY($1::uuid[])", [[j.output_file_id, input.id]]);
+    await deleteExpiredFiles();
+    expect((await exp(j.output_file_id!)).deleted_at).not.toBeNull();
+    expect(fs.existsSync(out.path)).toBe(false);
+    const row = (await queryOne<{ input_name: string | null; downloaded_at: Date | null; files_deleted_at: Date | null }>("SELECT input_name, downloaded_at, files_deleted_at FROM jobs WHERE id = $1", [j.id]))!;
+    expect(row.downloaded_at).not.toBeNull();
+    expect(row.files_deleted_at).not.toBeNull();
+    expect(row.input_name).toBeNull();
+    const f = (await queryOne<{ original_name: string }>("SELECT original_name FROM files WHERE id = $1", [input.id]))!;
+    expect(f.original_name).toBe("datei.png");
+  });
+  it("behält das Original, solange ein anderes Ergebnis noch nicht heruntergeladen ist", async () => {
+    const input = await registerInput("sample.png");
+    const a = await waitJob((await createJob({ tool: "convert", inputs: [input], options: {}, target: "jpg" as never }, client())).id);
+    const b = await waitJob((await createJob({ tool: "convert", inputs: [input], options: {}, target: "webp" as never }, client())).id);
+    await markDownloaded([a.id]);
+    expect((await exp(a.output_file_id!)).expires_at.getTime()).toBeLessThan(Date.now() + 40_000);
+    expect((await exp(input.id)).expires_at.getTime()).toBeGreaterThan(Date.now() + 120_000);
+    await markDownloaded([b.id]);
+    expect((await exp(input.id)).expires_at.getTime()).toBeLessThan(Date.now() + 40_000);
   });
 });

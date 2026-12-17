@@ -54,7 +54,7 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
   const aborts = useRef(new Map<string, () => void>());
   const inputRef = useRef<HTMLInputElement>(null);
   const batchId = useRef<string>(typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Date.now()));
-  const { states, track, resolve } = useJobs();
+  const { states, track, resolve, refresh } = useJobs();
   const multi = tool.multi || tool.tool === "images_to_pdf" || tool.tool === "pdf_merge";
   const pageEditor = tool.tool === "pdf_edit";
   const audioEditor = tool.tool === "audio_join";
@@ -243,7 +243,7 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
   }, [doneUploads, tool.tool, tools]);
 
   // ---------------------------------------------------------------- render
-  const retention = config?.fileRetentionHours ?? 24;
+  const retention = config?.fileRetentionHours ?? 1;
   const accept = acceptFor(tool);
 
   const editItem = editing ? items.find((i) => i.key === editing) : null;
@@ -302,12 +302,33 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
           )}
         </label>
       </div>
-      <p className="flex items-start gap-2 text-xs text-subtle">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-        <span>
-          Dateien und Ergebnisse werden nach {retention} Stunden automatisch gelöscht – oder sofort über «Löschen». Während dieser Zeit können Administratoren von SwissHub auf die Dateien zugreifen. <a href="/hinweise" className="underline hover:text-fg">Mehr erfahren</a>
-        </span>
-      </p>
+
+      {!compact && (
+        <ol className="grid gap-2 sm:grid-cols-3" aria-label="So funktioniert's">
+          {[
+            ["Datei wählen", "Antippen oder hineinziehen – auch mehrere auf einmal."],
+            [tool.tool === "convert" ? "Format wählen" : "Einstellungen prüfen", "Bei Bedarf in der Vorschau zuschneiden oder bearbeiten."],
+            ["Herunterladen", "Fertig – danach wird alles vom Server gelöscht."],
+          ].map(([title, text], i) => (
+            <li key={title} className="reveal flex items-start gap-3 rounded-xl border border-line bg-surface/60 px-3.5 py-3" style={{ "--d": `${120 + i * 80}ms` } as React.CSSProperties}>
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent-soft font-mono text-sm font-bold text-accent-fg">{i + 1}</span>
+              <span>
+                <span className="block text-sm font-semibold">{title}</span>
+                <span className="block text-xs text-muted">{text}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="flex items-start gap-3 rounded-xl border border-ok/25 bg-ok-soft/60 px-3.5 py-2.5 text-sm">
+        <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-ok" aria-hidden />
+        <p className="text-muted">
+          <strong className="font-semibold text-fg">Nichts wird gespeichert.</strong> Deine Dateien werden nur für die Umwandlung verwendet und direkt nach dem Download gelöscht – niemand sonst kann sie sehen. Was du nicht herunterlädst, wird spätestens nach {retention === 1 ? "einer Stunde" : `${retention} Stunden`} automatisch gelöscht.{" "}
+          <a href="/hinweise" className="whitespace-nowrap underline hover:text-fg">
+            Mehr erfahren
+          </a>
+        </p>
+      </div>
 
       <div aria-live="polite" className="sr-only">
         {announce}
@@ -370,24 +391,10 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
                       )}
                     </button>
                     <div className="min-w-0 flex-1 space-y-3 p-4">
-                      <UploadLine item={it} onRemove={() => removeItem(it)}>
-                        {tool.tool === "convert" && it.ref && !it.error && (
-                          <select
-                            aria-label={`Zielformat für ${it.file.name}`}
-                            className={`${inputClass} h-9 !w-auto min-w-36`}
-                            value={it.target ?? ""}
-                            disabled={locked}
-                            onChange={(e) => update(it.key, { target: e.target.value as FormatId })}
-                          >
-                            <option value="">Zielformat wählen …</option>
-                            {targets.map((t) => (
-                              <option key={t} value={t}>
-                                {t === it.format ? `${FORMATS[t].label} (gleiches Format)` : FORMATS[t].label}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </UploadLine>
+                      <UploadLine item={it} onRemove={() => removeItem(it)} />
+                      {tool.tool === "convert" && it.ref && !it.error && (
+                        <TargetPicker name={it.file.name} source={it.format} targets={targets} value={it.target} disabled={locked} onChange={(t) => update(it.key, { target: t })} />
+                      )}
                       {(editable || (it.edits && Object.keys(it.edits).length > 0)) && (
                         <div className="flex flex-wrap items-center gap-2">
                           {editable && (
@@ -527,10 +534,17 @@ export function Converter({ tool, universal = false }: { tool: ToolDef; universa
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="primary" onClick={startAll} disabled={!doneUploads.length}>
             <Play className="h-4 w-4" aria-hidden />
-            <span>{multi ? (tool.tool === "pdf_merge" ? "PDFs zusammenfügen" : "PDF erstellen") : tool.tool === "compress" ? "Komprimieren" : tool.tool === "pdf_ocr" ? "Text erkennen" : tool.tool === "pdf_split" ? "Aufteilen" : "Konvertieren"}</span>
+            <span>{multi ? (tool.tool === "pdf_merge" ? "PDFs zusammenfügen" : "PDF erstellen") : tool.tool === "compress" ? "Komprimieren" : tool.tool === "pdf_ocr" ? "Text erkennen" : tool.tool === "pdf_split" ? "Aufteilen" : "Jetzt umwandeln"}</span>
           </Button>
           {succeededRefs.length > 1 && (
-            <ButtonLink href={zipUrl(succeededRefs)}>
+            <ButtonLink
+              href={zipUrl(succeededRefs)}
+              onClick={() => {
+                // the server deletes the results after the ZIP download: show that
+                setTimeout(() => void refresh(succeededRefs), 4000);
+                setTimeout(() => void refresh(succeededRefs), 40_000);
+              }}
+            >
               <FileArchive className="h-4 w-4" aria-hidden /> Alle als ZIP ({succeededRefs.length})
             </ButtonLink>
           )}
@@ -599,6 +613,53 @@ function editChips(e: JobOptions | undefined): string[] {
   if (e.normalize) out.push("Normalisiert");
   if (e.mute) out.push("Ohne Ton");
   return out;
+}
+
+/** Most-used targets first, shown as big buttons; everything else in a "more" menu. */
+const POPULAR: FormatId[] = ["jpg", "png", "pdf", "mp3", "mp4", "docx", "webp", "wav", "m4a", "gif", "xlsx", "txt"];
+
+function TargetPicker({ name, source, targets, value, disabled, onChange }: { name: string; source?: FormatId; targets: FormatId[]; value?: FormatId | ""; disabled: boolean; onChange: (t: FormatId) => void }) {
+  if (!targets.length) return null;
+  const quick = POPULAR.filter((f) => targets.includes(f) && f !== source).slice(0, 4);
+  const rest = targets.filter((t) => !quick.includes(t));
+  const restSelected = !!value && rest.includes(value);
+  return (
+    <div className={`rounded-xl border p-3 transition-colors ${value ? "border-line bg-void/40" : "border-accent/50 bg-accent-soft/40"}`}>
+      <p className="mb-2 text-sm font-semibold" id={`tp-${name}`}>
+        {value ? "Umwandeln in" : "In welches Format umwandeln?"}
+      </p>
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-labelledby={`tp-${name}`}>
+        {quick.map((t) => (
+          <button
+            key={t}
+            type="button"
+            disabled={disabled}
+            aria-pressed={value === t}
+            onClick={() => onChange(t)}
+            className={`h-10 min-w-16 rounded-lg border px-4 text-sm font-bold transition-[background-color,border-color,color,transform] duration-200 active:scale-95 disabled:opacity-60 ${value === t ? "border-accent-bright bg-accent-bright text-white shadow-[0_6px_20px_-8px_var(--accent-bright)]" : "border-line-strong bg-surface hover:border-accent hover:text-accent-fg"}`}
+          >
+            {FORMATS[t].label}
+          </button>
+        ))}
+        {rest.length > 0 && (
+          <select
+            aria-label={`Weitere Formate für ${name}`}
+            className={`${inputClass} h-10 !w-auto min-w-36 ${restSelected ? "!border-accent-bright font-bold" : ""}`}
+            value={restSelected ? value : ""}
+            disabled={disabled}
+            onChange={(e) => e.target.value && onChange(e.target.value as FormatId)}
+          >
+            <option value="">{quick.length ? "Weitere Formate …" : "Format wählen …"}</option>
+            {rest.map((t) => (
+              <option key={t} value={t}>
+                {t === source ? `${FORMATS[t].label} (gleiches Format)` : FORMATS[t].label}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function UploadLine({ item, onRemove, children, compact = false }: { item: Item; onRemove: () => void; children?: React.ReactNode; compact?: boolean }) {
