@@ -7,7 +7,7 @@ import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordi
 import { CSS } from "@dnd-kit/utilities";
 import { RotateCcw, RotateCw, Trash2, Undo2, Redo2, Copy, Play, Maximize2, MoreHorizontal, CheckSquare, Square, ArrowDownUp, Loader2, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { createJob } from "@/lib/client";
-import { serverPreview, type FileRef, type ServerPreview } from "@/lib/preview";
+import { serverPreview, zoomedPage, type FileRef, type ServerPreview } from "@/lib/preview";
 import { Button, Notice, inputClass } from "./ui";
 import type { JobRef } from "./useJobs";
 
@@ -358,7 +358,12 @@ export function PdfPageEditor({ files, password, onJob }: { files: PdfSource[]; 
             ))}
           </ol>
         </SortableContext>
-        <DragOverlay>{dragPage ? <div className="rotate-2 scale-105 overflow-hidden rounded-lg border-2 border-accent-bright bg-surface-2 p-2 shadow-[var(--shadow-lift)]"><PageImage src={thumb(dragPage)} rotate={dragPage.rotate} label={dragPage.page} /></div> : null}</DragOverlay>
+        {/* portaled: an animated (transformed) ancestor would otherwise offset the fixed overlay */}
+        {typeof document !== "undefined" &&
+          createPortal(
+            <DragOverlay zIndex={60}>{dragPage ? <div className="h-full w-full cursor-grabbing overflow-hidden rounded-xl border-2 border-accent-bright bg-surface-2 p-2 shadow-[var(--shadow-lift)]"><PageImage src={thumb(dragPage)} rotate={dragPage.rotate} label={dragPage.page} /></div> : null}</DragOverlay>,
+            document.body,
+          )}
       </DndContext>
 
       {menu && menuPage && createPortal(
@@ -388,7 +393,15 @@ export function PdfPageEditor({ files, password, onJob }: { files: PdfSource[]; 
             <ChevronLeft className="h-6 w-6" aria-hidden />
           </button>
           <div className="pop-in flex max-h-full flex-col items-center gap-3" onClick={(e) => e.stopPropagation()}>
-            <img src={thumb(pages[zoomIdx]) ?? ""} alt={`Seite ${zoomIdx + 1}`} className="max-h-[80dvh] max-w-[80vw] bg-white object-contain shadow-2xl transition-transform duration-300" style={{ transform: `rotate(${pages[zoomIdx].rotate}deg)` }} />
+            <ZoomImage
+              key={pages[zoomIdx].uid}
+              low={thumb(pages[zoomIdx])}
+              source={files.find((f) => f.key === pages[zoomIdx].file)?.ref ?? null}
+              page={pages[zoomIdx].page}
+              password={pw[pages[zoomIdx].file] || password || undefined}
+              rotate={pages[zoomIdx].rotate}
+              alt={`Seite ${zoomIdx + 1}`}
+            />
             <span className="text-sm text-white/80">Position {zoomIdx + 1} von {pages.length} · Originalseite {pages[zoomIdx].page}</span>
           </div>
           <button type="button" disabled={zoomIdx === pages.length - 1} className="absolute right-3 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 disabled:opacity-30" aria-label="Nächste Seite" onClick={(e) => { e.stopPropagation(); setZoom(pages[zoomIdx + 1].uid); }}>
@@ -476,5 +489,56 @@ function PageCard({ p, index, thumb, color, selected, onClick, onMenu, onRotate,
         <Maximize2 className="h-3.5 w-3.5" aria-hidden />
       </button>
     </li>
+  );
+}
+
+/**
+ * Zoom view: shows the thumbnail at once and swaps in a high-resolution render of the page
+ * (rendered by the worker on demand) as soon as it is ready.
+ */
+function ZoomImage({ low, source, page, password, rotate, alt }: { low: string | null; source: FileRef | null; page: number; password?: string; rotate: number; alt: string }) {
+  const [hi, setHi] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!source) return;
+    let alive = true;
+    zoomedPage(source, page, password)
+      .then((url) => alive && setHi(url))
+      .catch(() => alive && setFailed(true));
+    return () => {
+      alive = false;
+    };
+  }, [source, page, password]);
+  const [ratio, setRatio] = useState(1 / Math.SQRT2); // width / height, A4 until known
+  const sideways = rotate === 90 || rotate === 270;
+  // fill the viewport (84 % height, 86 % width); a page turned sideways swaps its visual box
+  const width = sideways ? `min(84dvh, calc(86vw * ${ratio}))` : `min(86vw, calc(84dvh * ${ratio}))`;
+  const style = { width, aspectRatio: String(ratio), transform: `rotate(${rotate}deg)` };
+  const measure = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const i = e.currentTarget;
+    if (i.naturalWidth && i.naturalHeight) setRatio(i.naturalWidth / i.naturalHeight);
+  };
+  const cls = "bg-white object-contain shadow-2xl transition-[opacity,transform] duration-300 [grid-area:1/1]";
+  return (
+    <div className="relative grid place-items-center">
+      {!ready && low && <img src={low} alt={alt} onLoad={measure} className={cls} style={style} />}
+      {hi && (
+        <img
+          src={hi}
+          alt={alt}
+          decoding="async"
+          onLoad={(e) => {
+            measure(e);
+            setReady(true);
+          }}
+          className={`${cls} ${ready ? "opacity-100" : "opacity-0"}`}
+          style={style}
+        />
+      )}
+      {!ready && !failed && (
+        <span className="absolute bottom-3 rounded-full bg-black/60 px-3 py-1 text-xs text-white/90 backdrop-blur [grid-area:1/1]">Hohe Auflösung wird geladen …</span>
+      )}
+    </div>
   );
 }

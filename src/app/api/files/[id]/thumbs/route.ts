@@ -10,8 +10,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   try {
     if (!assertSameOrigin(req)) throw new UserError("forbidden", "Ungültige Herkunft der Anfrage.", 403);
     const { id } = await ctx.params;
-    const { token, password } = await readJson<{ token?: string; password?: string }>(req);
-    const job = await createThumbJob({ id, token: token ?? "" }, clientOf(req), typeof password === "string" && password ? password.slice(0, 1024) : undefined);
+    const { token, password, page } = await readJson<{ token?: string; password?: string; page?: unknown }>(req);
+    const zoomPage = page === undefined || page === null ? undefined : Number(page);
+    const job = await createThumbJob({ id, token: token ?? "" }, clientOf(req), typeof password === "string" && password ? password.slice(0, 1024) : undefined, zoomPage);
     return noStore(job, { status: 201 });
   } catch (e) {
     return jsonError(e);

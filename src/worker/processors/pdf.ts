@@ -263,7 +263,21 @@ export async function pdfEdit(ctx: JobContext): Promise<ProcessResult> {
 
 export async function pdfThumbs(ctx: JobContext): Promise<ProcessResult> {
   const pdf = await unlockedPdf(ctx, ctx.inputs[0]);
+  if (ctx.options.zoomPage) return zoomPage(ctx, pdf, ctx.options.zoomPage);
   return pageThumbs(ctx, pdf);
+}
+
+/** Renders one page in high resolution for the zoom view (ZIP with a single p-<n>.jpg). */
+async function zoomPage(ctx: JobContext, pdf: string, page: number): Promise<ProcessResult> {
+  const total = await pageCount(ctx, pdf);
+  if (page > total) throw new JobError("bad_page", `Seite ${page} existiert nicht (die PDF hat ${total} Seiten).`);
+  ctx.setStage("Seite wird gerendert");
+  const base = ctx.tmp("zoom");
+  // long edge 2200 px: sharp on high-DPI screens, still a few hundred KB as JPEG
+  await exec(BIN.pdftocairo, ["-jpeg", "-jpegopt", "quality=88,optimize=y", "-scale-to", "2200", "-f", String(page), "-l", String(page), "-singlefile", pdf, base], { signal: ctx.signal, timeoutMs: 120_000, env: env(ctx) });
+  const out = ctx.tmp("zoom.zip");
+  await zipFiles([{ path: `${base}.jpg`, name: `p-${page}.jpg` }], out, false);
+  return { path: out, name: "vorschau.zip", format: "zip", resultInfo: { kind: "zoom", pages: total, page } };
 }
 
 /** Renders page thumbnails (max. 300 pages) of a PDF into a ZIP with entries p-<n>.png. */

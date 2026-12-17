@@ -90,6 +90,8 @@ export const jobOptionsSchema = z
       )
       .max(10000)
       .optional(),
+    // preview job: render only this page in high resolution (zoom view)
+    zoomPage: z.number().int().min(1).max(10000).optional(),
     ocrOutput: z.enum(["pdf", "txt", "docx"]).optional(),
     ocrLanguages: z.array(z.enum(["deu", "eng"])).min(1).max(2).optional(),
     ocrForce: z.boolean().optional(),

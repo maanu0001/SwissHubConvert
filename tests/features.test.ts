@@ -422,6 +422,15 @@ describe("Vorschau", () => {
     const out = await outputFile(j);
     expect((await listZip(out.path)).map((e) => e.name).some((n) => entry.test(n))).toBe(true);
   });
+  it("einzelne PDF-Seite in hoher Auflösung", async () => {
+    const f = await registerInput("sample.pdf");
+    const j = await waitJob((await createThumbJob(f, client(), undefined, 2)).id);
+    expect(j.error_message ?? "").toBe("");
+    const out = await outputFile(j);
+    expect((await listZip(out.path)).map((e) => e.name)).toEqual(["p-2.jpg"]);
+    const zoomOutOfRange = await waitJob((await createThumbJob(f, client(), undefined, 99)).id);
+    expect(zoomOutOfRange.status).toBe("failed");
+  });
   it("lehnt Formate ohne Vorschau ab", async () => {
     const f = await registerInput("sample.svg");
     await expect(createThumbJob(f, client())).rejects.toThrow();

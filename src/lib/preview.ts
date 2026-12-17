@@ -33,11 +33,20 @@ export class PreviewError extends Error {
 
 /** Starts (once per file) and awaits the worker preview. */
 export function serverPreview(file: FileRef, password?: string): Promise<ServerPreview> {
-  const key = `${file.id}${password ? ":pw" : ""}`;
+  return preview(file, password);
+}
+
+/** High-resolution render of one PDF page (zoom view); resolves to the image URL. */
+export function zoomedPage(file: FileRef, page: number, password?: string): Promise<string> {
+  return preview(file, password, page).then((sp) => sp.page(page));
+}
+
+function preview(file: FileRef, password?: string, zoomPage?: number): Promise<ServerPreview> {
+  const key = `${file.id}${password ? ":pw" : ""}${zoomPage ? `:z${zoomPage}` : ""}`;
   let p = cache.get(key);
   if (!p) {
     p = (async () => {
-      const job = await requestThumbs(file, password);
+      const job = await requestThumbs(file, password, zoomPage);
       const started = Date.now();
       for (;;) {
         await new Promise((r) => setTimeout(r, Date.now() - started < 4000 ? 600 : 1200));

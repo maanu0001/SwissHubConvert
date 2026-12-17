@@ -340,9 +340,12 @@ export function previewSupported(format: FormatId): boolean {
 }
 
 /** Internal job (page thumbnails / input preview) that does not count against user limits. */
-export async function createThumbJob(input: InputRef, client: string, password?: string): Promise<CreatedJob> {
+export async function createThumbJob(input: InputRef, client: string, password?: string, zoomPage?: number): Promise<CreatedJob> {
   const [f] = await loadInputs([input]);
   if (!f.format || !previewSupported(f.format)) throw new UserError("bad_input", "Für dieses Format gibt es keine Vorschau.");
+  if (zoomPage !== undefined && (f.format !== "pdf" || !Number.isInteger(zoomPage) || zoomPage < 1 || zoomPage > 10000)) {
+    throw new UserError("bad_input", "Ungültige Seite.");
+  }
   const r = await hit(`thumbs:${client}`, 3600, 600);
   if (!r.allowed) throw new UserError("rate_limited", "Zu viele Anfragen.", 429);
   const id = newId();
@@ -350,8 +353,8 @@ export async function createThumbJob(input: InputRef, client: string, password?:
   await tx(async (c) => {
     await c.query(
       `INSERT INTO jobs (id, tool, category, source_format, target_format, input_file_ids, options, queue, status, access_hash, client_hash, input_name, input_size, priority)
-       VALUES ($1,'pdf_thumbs',$7,$8,NULL,$2,'{}','main','queued',$3,$4,$5,$6,10)`,
-      [id, [f.id], sha256(token), client, f.original_name, f.size_bytes, categoryOf(f.format!), f.format],
+       VALUES ($1,'pdf_thumbs',$7,$8,NULL,$2,$9,'main','queued',$3,$4,$5,$6,10)`,
+      [id, [f.id], sha256(token), client, f.original_name, f.size_bytes, categoryOf(f.format!), f.format, JSON.stringify(zoomPage ? { zoomPage } : {})],
     );
     if (password) await c.query("INSERT INTO transient_secrets (job_id, ciphertext) VALUES ($1, $2)", [id, encryptSecret(password)]);
     await c.query("SELECT pg_notify('shc_jobs', 'main')");

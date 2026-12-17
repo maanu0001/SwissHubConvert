@@ -103,8 +103,8 @@ export function deleteUpload(ref: { id: string; token: string }) {
   return api<{ deleted: boolean }>(`/api/files/${ref.id}?token=${encodeURIComponent(ref.token)}`, { method: "DELETE" });
 }
 
-export function requestThumbs(ref: { id: string; token: string }, password?: string) {
-  return api<{ id: string; token: string }>(`/api/files/${ref.id}/thumbs`, { method: "POST", body: JSON.stringify({ token: ref.token, password }) });
+export function requestThumbs(ref: { id: string; token: string }, password?: string, page?: number) {
+  return api<{ id: string; token: string }>(`/api/files/${ref.id}/thumbs`, { method: "POST", body: JSON.stringify({ token: ref.token, password, page }) });
 }
 
 export interface PublicConfig {
